@@ -1,0 +1,83 @@
+version: "3"
+
+# Общие задачи Go для библиотек и сервисов платформы.
+# Подключение: includes: { go: { taskfile: <url>@vX.Y.Z, flatten: true } }.
+# Инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
+
+env:
+  GOTOOLCHAIN: local
+
+vars:
+  GOTESTSUM_VERSION: "v1.13.0" # renovate: datasource=go depName=gotest.tools/gotestsum
+  GOVULNCHECK_VERSION: "v1.11.0" # renovate: datasource=go depName=golang.org/x/vuln
+
+tasks:
+  test:
+    desc: Юнит-тесты с -race, report.xml (JUnit) и coverage.out
+    cmds:
+      - go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname --junitfile report.xml -- -race -count=1 -coverprofile=coverage.out ./...
+      - go tool cover -func=coverage.out | grep '^total:'
+
+  test-integration:
+    desc: Интеграционные тесты (тег integration)
+    cmds:
+      - go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname -- -race -count=1 -tags integration ./...
+
+  cover:
+    desc: Покрытие по функциям (нужен coverage.out от задачи test)
+    cmds:
+      - go tool cover -func=coverage.out
+
+  vuln:
+    desc: Уязвимости в достижимом коде (код 3 при находке); tools/go.mod, если есть
+    cmds:
+      - go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+      - |
+        if [ -f tools/go.mod ]; then
+          cd tools && go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+        fi
+
+  tidy:
+    desc: Привести в порядок go.mod/go.sum (и tools/, если есть)
+    cmds:
+      - go mod tidy
+      - |
+        if [ -f tools/go.mod ]; then go -C tools mod tidy; fi
+
+  tidy-check:
+    desc: Проверить, что go mod tidy ничего не меняет
+    cmds:
+      - go mod tidy -diff
+      - |
+        if [ -f tools/go.mod ]; then go -C tools mod tidy -diff; fi
+
+  generate-check:
+    desc: go generate не меняет отслеживаемые файлы и не создаёт новых
+    cmds:
+      - go generate ./...
+      - git diff --exit-code
+      - |
+        untracked=$(git ls-files --others --exclude-standard)
+        if [ -n "$untracked" ]; then
+          echo "go generate создал неотслеживаемые файлы:" >&2
+          echo "$untracked" >&2
+          exit 1
+        fi
+
+  deps-outdated:
+    desc: Какие зависимости можно обновить
+    cmds:
+      - go list -m -u all | grep '\[' || true
+      - |
+        if [ -f tools/go.mod ]; then (cd tools && go list -m -u all | grep '\[' || true); fi
+
+  has-integration:
+    desc: Печатает true/false по наличию *_integration_test.go (всегда код 0)
+    silent: true
+    cmds:
+      - |
+        if [ -n "$(find . \( -name .go -o -name .git -o -name vendor -o -name node_modules \) -prune -o -type f -name '*_integration_test.go' -print -quit)" ]; then
+          echo true
+        else
+          echo false
+        fi
