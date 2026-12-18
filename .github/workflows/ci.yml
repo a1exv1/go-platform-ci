@@ -100,3 +100,19 @@ jobs:
     with:
       working-directory: tests/go-library
       schedule-only: ${{ inputs.simulate-schedule == true }}
+      artifact-prefix: library-
+
+  # На push в main фикстура публикуется в ghcr.io/a1exv1/go-platform-ci/fixture-service.
+  fixture-service:
+    name: fixture-service
+    uses: ./.github/workflows/go-service.yml
+    permissions:
+      contents: read
+      security-events: write
+      packages: write
+    with:
+      working-directory: tests/go-service
+      buildinfo-package: github.com/a1exv1/go-platform-ci/tests/go-service/internal/buildinfo
+      image-name: go-platform-ci/fixture-service
+      schedule-only: ${{ inputs.simulate-schedule == true }}
+      artifact-prefix: service-

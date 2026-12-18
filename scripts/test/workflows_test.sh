@@ -26,6 +26,16 @@ for f in "$root"/.github/workflows/*.yml; do
   else
     fail "$name: github.job в concurrency (используйте имя задачи строкой): $bad"
   fi
+  # В reusable workflow (on: workflow_call) соседний workflow вызывается только через $/:
+  # ./ при вызове из другого репозитория указывает не на go-platform-ci той же версии.
+  if grep -q '^[[:space:]]*workflow_call:' "$f"; then
+    bad=$(grep -n -E '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*["'\'']?\./' "$f" || true)
+    if [ -z "$bad" ]; then
+      pass "$name: reusable workflow не ссылается на ./"
+    else
+      fail "$name: в reusable workflow uses: ./ (используйте \$/): $bad"
+    fi
+  fi
 done
 
 if [ "$fails" -gt 0 ]; then echo "провалено: $fails"; exit 1; fi

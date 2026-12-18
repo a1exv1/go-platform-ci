@@ -1,0 +1,324 @@
+name: go-service
+
+# Переиспользуемый workflow сервисов платформы: всё из go-library.yml, плюс архитектурные
+# правила, proto и образ ko.
+# Подключение: jobs.ci.uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@vX.Y.Z
+# Taskfile.yml сервиса подключает taskfiles/go.yml и taskfiles/service.yml той же версии.
+# Выходы — точка расширения для деплоя: needs.ci.outputs.image (с digest) и needs.ci.outputs.version.
+# Вызывающая задача выдаёт права contents: read, security-events: write (SARIF) и
+# packages: write (публикация в ghcr.io; получает её только задача image-publish).
+# По расписанию (event schedule) выполняется только vuln.
+
+on:
+  workflow_call:
+    inputs:
+      go-versions:
+        description: Матрица Go для test, строка JSON-массива (пусто — версии по умолчанию из go-library.yml)
+        type: string
+        default: ""
+      go-version:
+        description: Версия Go для остальных задач (пусто — GO_STABLE ниже)
+        type: string
+        default: ""
+      working-directory:
+        description: Каталог модуля относительно корня репозитория (нужен фикстурам ci)
+        type: string
+        default: "."
+      task-version:
+        description: Версия Task
+        type: string
+        default: "3.55.0"
+      main-package:
+        description: Главный пакет образа, например ./cmd/app (пусто — единственный каталог в ./cmd/)
+        type: string
+        default: ""
+      buildinfo-package:
+        description: Пакет, в переменные version и commit которого ldflags записывают версию и коммит
+        type: string
+        default: "github.com/a1exv1/go-platform-core/buildinfo"
+      image-name:
+        description: Имя образа после ghcr.io/<owner>/ (пусто — имя репозитория)
+        type: string
+        default: ""
+      publish:
+        description: Публиковать образ при push в main и тегах v* (в остальных случаях образ только собирается)
+        type: boolean
+        default: true
+      schedule-only:
+        description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
+        type: boolean
+        default: false
+      artifact-prefix:
+        description: Служебный вход — префикс имён артефактов (несколько вызовов в одном запуске не должны совпасть)
+        type: string
+        default: ""
+    outputs:
+      image:
+        description: Опубликованный образ ghcr.io/<owner>/<image-name>@sha256:… (пусто, если не публиковали)
+        value: ${{ jobs.image-publish.outputs.image }}
+      version:
+        description: Версия сборки — имя тега или <ветка>-<короткий SHA>
+        value: ${{ jobs.setup.outputs.version }}
+
+permissions: {}
+
+# task --trusted-hosts github.com: удалённые Taskfile с github.com принимаются без вопроса
+# (узкая замена --yes).
+env:
+  # Версия Go по умолчанию (N), как GO_STABLE в go-library.yml. Патч поднимает Renovate.
+  GO_STABLE: "1.27.5" # renovate: datasource=golang-version depName=golang
+  GOTOOLCHAIN: local
+
+jobs:
+  # Проверки библиотеки — вызовом go-library.yml из того же репозитория и того же коммита:
+  # $/ разрешается относительно файла, где он написан, а не вызывающего репозитория.
+  library:
+    name: library
+    uses: $/.github/workflows/go-library.yml
+    permissions:
+      contents: read
+      security-events: write
+    with:
+      go-versions: ${{ inputs.go-versions }}
+      go-version: ${{ inputs.go-version }}
+      working-directory: ${{ inputs.working-directory }}
+      task-version: ${{ inputs.task-version }}
+      schedule-only: ${{ inputs.schedule-only }}
+      artifact-prefix: ${{ inputs.artifact-prefix }}
+
+  # Версия Go, версия сборки, имя образа и решение о публикации.
+  setup:
+    name: setup
+    if: github.event_name != 'schedule' && !inputs.schedule-only
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      go-version: ${{ steps.meta.outputs.go-version }}
+      version: ${{ steps.meta.outputs.version }}
+      image-repo: ${{ steps.meta.outputs.image-repo }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - name: Метаданные сборки
+        id: meta
+        env:
+          IN_VERSION: ${{ inputs.go-version }}
+          IN_IMAGE_NAME: ${{ inputs.image-name }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          OWNER: ${{ github.repository_owner }}
+          HEAD_REF: ${{ github.head_ref }}
+          # Публикация — только push в main или в тег v*; PR (в том числе из форков) образ только собирают.
+          PUBLISH: ${{ inputs.publish && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+        run: |
+          set -eu
+          re='^[0-9]+(\.[0-9x]+)*([a-z]+[0-9]*)?$'
+          go_version=${IN_VERSION:-$GO_STABLE}
+          if ! printf '%s' "$go_version" | grep -Eq "$re"; then
+            echo "::error title=go-version::вход go-version должен быть версией Go, например 1.27.5"
+            exit 1
+          fi
+
+          # Версия — она же тег образа: [A-Za-z0-9_.-], не с . или -, до 128 символов.
+          sanitize() {
+            printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '-' |
+              sed -E 's/^[.-]+//' | cut -c "1-$2"
+          }
+          short=$(printf '%s' "$GITHUB_SHA" | cut -c 1-7)
+          case "$GITHUB_REF" in
+          refs/tags/*) version=$(sanitize "$GITHUB_REF_NAME" 128) ;;
+          *)
+            branch=${HEAD_REF:-$GITHUB_REF_NAME}
+            version="$(sanitize "$branch" 100)-$short"
+            ;;
+          esac
+          case "$version" in "" | "-$short") version="build-$short" ;; esac
+
+          name=$(printf '%s' "${IN_IMAGE_NAME:-$REPO_NAME}" | tr '[:upper:]' '[:lower:]')
+          part='[a-z0-9]+([._-][a-z0-9]+)*'
+          if ! printf '%s' "$name" | grep -Eq "^$part(/$part)*\$"; then
+            echo "::error title=image-name::вход image-name должен быть именем образа: строчные буквы, цифры, . _ - и /, например my-service"
+            exit 1
+          fi
+          owner=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+
+          {
+            echo "go-version=$go_version"
+            echo "version=$version"
+            echo "image-repo=ghcr.io/$owner/$name"
+            echo "publish=$PUBLISH"
+          } >>"$GITHUB_OUTPUT"
+          echo "Go $go_version, версия $version, образ ghcr.io/$owner/$name, публикация: $PUBLISH"
+
+  arch-lint:
+    name: arch-lint
+    needs: setup
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-arch-lint-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: task arch-lint
+        run: task --trusted-hosts github.com arch-lint
+
+  proto:
+    name: proto
+    needs: setup
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-proto-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      # Полная история: proto-breaking сравнивает с целевой веткой PR (origin/<ветка>).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: task proto-lint
+        run: task --trusted-hosts github.com proto-lint
+      - name: task proto-breaking
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          set -eu
+          # buf клонирует .git корня репозитория; модуль в подкаталоге задаёт subdir.
+          against="$(git rev-parse --show-cdup).git#branch=origin/$BASE_REF"
+          if [ "$WORKDIR" != . ]; then
+            against="$against,subdir=${WORKDIR#./}"
+          fi
+          task --trusted-hosts github.com proto-breaking BUF_AGAINST="$against"
+
+  # Сборка без публикации (PR, ветки, publish: false): образ загружается в Docker раннера.
+  image:
+    name: image
+    needs: setup
+    if: needs.setup.outputs.publish != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-image-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: task image
+        env:
+          MAIN_PACKAGE: ${{ inputs.main-package }}
+          BUILDINFO_PACKAGE: ${{ inputs.buildinfo-package }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          IMAGE_REPO: ${{ needs.setup.outputs.image-repo }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Те же метки и тег, что при публикации: PR проверяет ровно ту команду, что выполнится на main.
+          ko_args="--tags=$VERSION --image-label=org.opencontainers.image.source=$SOURCE_URL"
+          ko_args="$ko_args --image-label=org.opencontainers.image.revision=$GITHUB_SHA"
+          ko_args="$ko_args --image-label=org.opencontainers.image.version=$VERSION"
+          task --trusted-hosts github.com image PUSH=false MAIN_PACKAGE="$MAIN_PACKAGE" \
+            BUILDINFO_PACKAGE="$BUILDINFO_PACKAGE" VERSION="$VERSION" COMMIT="$GITHUB_SHA" \
+            IMAGE_REPO="$IMAGE_REPO" KO_ARGS="$ko_args" | tee "$RUNNER_TEMP/image.out"
+          echo "### image: собран $(tail -n 1 "$RUNNER_TEMP/image.out"), не опубликован" >>"$GITHUB_STEP_SUMMARY"
+
+  # Публикация в ghcr.io: только push в main или тег v* при publish: true. Отдельная задача,
+  # чтобы packages: write получала только она (права задачи статичны и не зависят от условий).
+  image-publish:
+    name: image-publish
+    needs: setup
+    if: needs.setup.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    # Публикации не отменяются: на main и тегах cancel-in-progress выключен.
+    concurrency:
+      group: ${{ github.workflow }}-image-publish-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: false
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: task image
+        id: image
+        env:
+          MAIN_PACKAGE: ${{ inputs.main-package }}
+          BUILDINFO_PACKAGE: ${{ inputs.buildinfo-package }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          IMAGE_REPO: ${{ needs.setup.outputs.image-repo }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Метка source связывает пакет ghcr.io с репозиторием (видимость и права пакета).
+          ko_args="--tags=$VERSION --image-label=org.opencontainers.image.source=$SOURCE_URL"
+          ko_args="$ko_args --image-label=org.opencontainers.image.revision=$GITHUB_SHA"
+          ko_args="$ko_args --image-label=org.opencontainers.image.version=$VERSION"
+          task --trusted-hosts github.com image PUSH=true MAIN_PACKAGE="$MAIN_PACKAGE" \
+            BUILDINFO_PACKAGE="$BUILDINFO_PACKAGE" VERSION="$VERSION" COMMIT="$GITHUB_SHA" \
+            IMAGE_REPO="$IMAGE_REPO" KO_ARGS="$ko_args" | tee "$RUNNER_TEMP/image.out"
+          # Последняя строка — ссылка на образ; тег перед digest (если ko его напечатал) отбрасывается.
+          ref=$(tail -n 1 "$RUNNER_TEMP/image.out")
+          image="$IMAGE_REPO@${ref##*@}"
+          case "$ref" in
+          "$IMAGE_REPO"*@sha256:*) ;;
+          *)
+            echo "::error title=image::ko не вернул ссылку $IMAGE_REPO…@sha256:…, получено '$ref'"
+            exit 1
+            ;;
+          esac
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+          echo "### image: опубликован $image (тег $VERSION)" >>"$GITHUB_STEP_SUMMARY"
