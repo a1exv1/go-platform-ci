@@ -107,7 +107,7 @@ library:
 - Образ собирает ko (`task image`), база `gcr.io/distroless/static-debian13:nonroot`, `CGO_ENABLED=0`, платформа `linux/amd64`.
 - Сборка и публикация — две задачи с взаимоисключающими `if:`: `image` (`contents: read`, `PUSH=false`) и `image-publish` (`contents: read`, `packages: write`). Права задачи статичны, поэтому только так `packages: write` получает лишь та задача, которая публикует.
 - `image-publish` ждёт `library`, `arch-lint` и `proto`: образ публикуется только после успешных проверок.
-- Публикация — только `push` в `main` или в тег `v*` и `publish: true`. PR, в том числе из форков, образ только собирают, без секретов и без `packages: write`.
+- Публикация — только `push` или `workflow_dispatch` по `main` или тегу `v*` и `publish: true`. PR, в том числе из форков, образ только собирают, без секретов и без `packages: write`. `workflow_dispatch` по тегу запускает `release.yml` (раздел 6): так публикуется образ `vX.Y.Z`.
 - Вызывающая задача потребителя всё равно выдаёт `packages: write`: права во вложенной цепочке можно только сузить.
 - Тег образа — версия сборки: имя тега или `<ветка>-<7 символов SHA>`, очищенные до `[A-Za-z0-9_.-]`. Та же версия уходит в ldflags.
 - Метки OCI через `KO_ARGS`: `org.opencontainers.image.source`, `.revision`, `.version`. Метки `created` нет: ko собирает воспроизводимые образы со временем эпохи.
@@ -139,7 +139,17 @@ library:
 - Дата выпуска — `date -u +%F` (UTC).
 - `release-notes.sh` заканчивает раздел на следующем заголовке `## ` или на первой строке-ссылке `[x]: …`. Такая строка внутри раздела обрежет текст релиза.
 
-**Следствие:** события от `GITHUB_TOKEN` не создают новых запусков workflow (кроме `workflow_dispatch` и `repository_dispatch`). Тег, созданный `release.yml`, не запускает CI по `push: tags`, поэтому `go-service.yml` не публикует образ с тегом `vX.Y.Z` (см. «Не сделано»).
+**Запуск CI на теге выпуска.** События от `GITHUB_TOKEN` не создают новых запусков workflow, кроме `workflow_dispatch` и `repository_dispatch`:
+
+> When you use the repository's `GITHUB_TOKEN` to perform tasks, events triggered by the `GITHUB_TOKEN` will not create a new workflow run, with the following exceptions:
+>
+> * `workflow_dispatch` and `repository_dispatch` events always create workflow runs.
+
+([Triggering a workflow from a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow))
+
+Тег, созданный `release.yml`, не запускает CI по `push: tags`. Поэтому у `release.yml` есть вход `dispatch-workflow`: после `gh release create` задача `publish` вызывает `gh workflow run <файл> --ref vX.Y.Z` (право `actions: write`). Сервис передаёт `dispatch-workflow: ci.yml`, в его `ci.yml` есть `on: workflow_dispatch`, а `go-service.yml` публикует образ и при `workflow_dispatch` по тегу `v*` — с версией `vX.Y.Z`, после всех проверок на теге. Если запуск не удался, выпуск уже сделан: шаг падает и печатает команду для ручного запуска.
+
+Альтернативы: публиковать образ из самого `release.yml` (дублирует сборку и проверки `go-service.yml`) или токен GitHub App (вариант B, ломающее изменение). Цена выбранного варианта: вызывающая задача выпуска выдаёт `actions: write` всегда (права во вложенном вызове статичны и только сужаются), в том числе у библиотек, которым запуск не нужен.
 
 ## 7. Доверие Task в CI и закрепление `ref`
 
@@ -207,7 +217,7 @@ library:
 ## Не сделано и открытые вопросы
 
 1. **Аттестация происхождения образа** — нужен `artifact-metadata: write` (раздел 5).
-2. **Образ с тегом версии.** Тег от `GITHUB_TOKEN` не запускает CI (раздел 6), поэтому `vX.Y.Z`-образа нет; на `main` публикуется `main-<sha>`. Варианты: публикация из `release.yml`, `workflow_dispatch` по тегу или токен GitHub App (вариант B).
+2. **Образ с тегом версии** публикуется запуском CI на теге через `dispatch-workflow` (раздел 6). На реальном выпуске сервиса ещё не проверен: первый такой выпуск — у шаблона.
 3. **`KO_BASE_IMAGE` закреплён только тегом** `nonroot`. Renovate не обновит такой тег; закрепление digest отложено.
 4. **Renovate после установки приложения Mend:** проверить реальную группировку (`go-platform-ci` одним PR из трёх менеджеров, `go toolchain`, `golangci-lint`) и что `vulnerabilityAlerts` в `library` работают при выключенном `go.mod`. До установки проверено только статически (`renovate-config-validator`, `renovate.sh`).
 5. **Публикация фикстуры в `ghcr.io`** произойдёт при первом push в `main`; видимость пакета и привязку к репозиторию проверить тогда.
