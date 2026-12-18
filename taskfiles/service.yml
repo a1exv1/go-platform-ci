@@ -7,7 +7,8 @@ version: "3"
 #     service: { taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=vX.Y.Z, flatten: true }
 # go.yml не включается отсюда: во вложенном include Task запускает задачи go.yml не в каталоге
 # сервиса (для git-адреса — в родительском каталоге, для локального пути — в taskfiles/).
-# Инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
+# Логика платформы — в CLI platform-ci той же версии, он ставится в ./.bin (задача ci-install-service).
+# Остальные инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
 
 vars:
   GO_ARCH_LINT_VERSION: "v1.19.3" # renovate: datasource=go depName=github.com/fe3dback/go-arch-lint
@@ -16,6 +17,53 @@ vars:
   KO_BASE_IMAGE: "gcr.io/distroless/static-debian13:nonroot" # renovate: datasource=docker depName=gcr.io/distroless/static-debian13
 
 tasks:
+  ci-install-service:
+    desc: >-
+      То же, что ci-install из go.yml, для задач service.yml: одноимённые задачи двух include
+      с flatten дают ошибку Task «Found multiple tasks». Версии include совпадают (version-check),
+      запись атомарная, поэтому параллельная установка обеими задачами безопасна
+    run: once
+    silent: true
+    vars:
+      # У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
+      CI_REF: '{{if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+    status:
+      # Локальный include и include без ref — всегда в cmds (без ref там ошибка).
+      - '{{if or .TASKFILE_DIR (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
+    cmds:
+      - |
+        set -eu
+        {{if not .TASKFILE_DIR}}
+        if [ -z {{shellQuote .CI_REF}} ]; then
+          echo "ci-install-service: include общего Taskfile должен быть git-адресом с ?ref=vX.Y.Z, получено: "{{shellQuote .TASKFILE}} >&2
+          exit 1
+        fi
+        {{end}}
+        mkdir -p .bin
+        # Сборка во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
+        tmp=$(mktemp -d "$PWD/.bin/.platform-ci-XXXXXX")
+        trap 'rm -rf "$tmp"' EXIT
+        {{if .TASKFILE_DIR -}}
+        go build -C {{shellQuote .TASKFILE_DIR}}/.. -o "$tmp/platform-ci" ./cmd/platform-ci
+        {{- else -}}
+        GOBIN="$tmp" go install github.com/a1exv1/go-platform-ci/cmd/platform-ci@{{.CI_REF}} || {
+          echo "ci-install-service: не удалось поставить platform-ci@"{{shellQuote .CI_REF}}" (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
+          exit 1
+        }
+        {{- end}}
+        mv -f "$tmp/platform-ci" .bin/platform-ci
+
+  platform-upgrade:
+    desc: >-
+      Версия шаблона в .platform.yaml против последней: строка current=… latest=… upgrade=true|false.
+      Переменные: LATEST (пусто — только проверить файл), PLATFORM_FILE (по умолчанию .platform.yaml)
+    deps: [ci-install-service]
+    silent: true
+    vars:
+      PLATFORM_FILE: '{{default ".platform.yaml" .PLATFORM_FILE}}'
+    cmds:
+      - .bin/platform-ci platform-upgrade --file {{shellQuote .PLATFORM_FILE}} {{if .LATEST}}--latest {{shellQuote .LATEST}}{{end}}
+
   arch-lint:
     desc: Архитектурные правила из .go-arch-lint.yml (go-arch-lint check)
     cmds:
@@ -84,7 +132,7 @@ tasks:
           ;;
         true)
           if [ -z "$repo" ]; then
-            echo "image: при PUSH=true задайте IMAGE_REPO, например ghcr.io/<owner>/<repo>" >&2
+            echo "image: при PUSH=true задайте IMAGE_REPO, например <реестр>/<владелец>/<образ>" >&2
             exit 1
           fi
           set --
