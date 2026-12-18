@@ -1,0 +1,10 @@
+# Конфигурация buf фикстуры: proto-модуль в api/proto.
+version: v2
+modules:
+  - path: api/proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

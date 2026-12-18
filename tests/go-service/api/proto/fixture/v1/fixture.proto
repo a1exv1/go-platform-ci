@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package fixture.v1;
+
+// FixtureService — минимальный сервис для проверки buf lint и buf breaking.
+service FixtureService {
+  // Ping отвечает тем же сообщением.
+  rpc Ping(PingRequest) returns (PingResponse);
+}
+
+// PingRequest — запрос Ping.
+message PingRequest {
+  string message = 1;
+}
+
+// PingResponse — ответ Ping.
+message PingResponse {
+  string message = 1;
+}

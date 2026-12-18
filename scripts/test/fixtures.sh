@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # Прогон общих задач из taskfiles/ на фикстурах tests/ и отрицательные случаи.
 # Запуск из любого каталога: scripts/test/fixtures.sh
+# Нужен локальный Docker. Если сокет нестандартный (не /var/run/docker.sock),
+# задайте DOCKER_HOST: его читают testcontainers и ko, а не контекст docker CLI.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 fixture="$root/tests/go-library"
+service="$root/tests/go-service"
 fails=0
 tmps=""
+images=""
 
 cleanup() {
   for d in $tmps; do rm -rf "$d"; done
-  rm -f "$fixture/report.xml" "$fixture/coverage.out" "$fixture/.golangci.yml"
+  for f in "$fixture" "$service"; do
+    rm -f "$f/report.xml" "$f/coverage.out" "$f/.golangci.yml"
+  done
+  for i in $images; do docker rmi -f "$i" >/dev/null 2>&1 || true; done
 }
 trap cleanup EXIT
 
@@ -25,14 +32,16 @@ check() {
   if [ "$got" = "$want" ]; then pass "$desc"; else fail "$desc (ожидалось $want, получено $got)"; fi
 }
 
-# Копия фикстуры во временном git-репозитории; include переписан на абсолютный путь.
+# make_copy [каталог фикстуры] — копия фикстуры (по умолчанию tests/go-library)
+# во временном git-репозитории; include переписан на абсолютный путь.
 # Путь копии кладётся в COPY (подоболочка потеряла бы tmps).
 make_copy() {
+  src=${1:-$fixture}
   COPY=$(mktemp -d)
   tmps="$tmps $COPY"
-  cp -R "$fixture/." "$COPY/"
-  rm -f "$COPY/report.xml" "$COPY/coverage.out"
-  sed "s#\.\./\.\./taskfiles/go\.yml#$root/taskfiles/go.yml#" "$fixture/Taskfile.yml" >"$COPY/Taskfile.yml"
+  cp -R "$src/." "$COPY/"
+  rm -f "$COPY/report.xml" "$COPY/coverage.out" "$COPY/.golangci.yml"
+  sed "s#\.\./\.\./taskfiles/#$root/taskfiles/#" "$src/Taskfile.yml" >"$COPY/Taskfile.yml"
   (cd "$COPY" && git init -q && git add -A &&
     git -c user.name=t -c user.email=t@example.com commit -q -m init)
 }
@@ -141,6 +150,82 @@ if { echo "$header"; cat "$root/golangci/base.yml"; } | cmp -s - "$COPY/.golangc
   pass ".golangci.yml без локальной части равен эталону с заголовком"
 else
   fail ".golangci.yml без локальной части отличается от эталона с заголовком"
+fi
+
+# ===================== фикстура сервиса tests/go-service =====================
+
+check "service: arch-lint" ok task -d "$service" arch-lint
+check "service: proto-lint" ok task -d "$service" proto-lint
+check "service: test" ok task -d "$service" test
+out=$(task -d "$service" lint 2>&1) && rc=0 || rc=$?
+if [ "$rc" -eq 0 ]; then pass "service: lint"; else
+  fail "service: lint (код $rc)"
+  printf '%s\n' "$out" | tail -n 20
+fi
+
+# --- отрицательный случай: domain импортирует app ---
+make_copy "$service"
+cat >"$COPY/internal/domain/bad.go" <<'GO'
+package domain
+
+import "github.com/a1exv1/go-platform-ci/tests/go-service/internal/app"
+
+// Bad нарушает правило: domain не зависит от app.
+var Bad = app.Describe
+GO
+out=$(task -d "$COPY" arch-lint 2>&1) && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q 'internal/domain/bad.go:3'; then
+  pass "service: arch-lint падает, если domain импортирует app"
+else
+  fail "service: arch-lint на domain -> app: код $rc, нарушения в выводе нет"
+  printf '%s\n' "$out" | tail -n 20
+fi
+
+# --- отрицательный случай: proto без пакета нарушает buf lint ---
+make_copy "$service"
+sed -i.orig '/^package /d' "$COPY/api/proto/fixture/v1/fixture.proto"
+rm -f "$COPY/api/proto/fixture/v1/fixture.proto.orig"
+check "service: proto-lint падает на proto без package" fail task -d "$COPY" proto-lint
+
+# --- proto-breaking: против ветки main временного репозитория ---
+make_copy "$service"
+git -C "$COPY" branch -M main
+check "service: proto-breaking без изменений" ok task -d "$COPY" proto-breaking
+sed -i.orig '/^  string message = 1;/d' "$COPY/api/proto/fixture/v1/fixture.proto"
+rm -f "$COPY/api/proto/fixture/v1/fixture.proto.orig"
+check "service: proto-breaking падает на удалённом поле" fail task -d "$COPY" proto-breaking
+
+# --- image: ko собирает образ в локальный Docker, ldflags подставлены ---
+make_copy "$service"
+errlog="$COPY/.image.log"
+img=$(task -d "$COPY" image PUSH=false VERSION=v9.9.9 COMMIT=abc \
+  BUILDINFO_PACKAGE=github.com/a1exv1/go-platform-ci/tests/go-service/internal/buildinfo \
+  2>"$errlog" | tail -n 1) || img=""
+# ko добавляет и тег latest — его тоже убирает cleanup.
+if [ -n "$img" ]; then images="$images $img ${img%:*}:latest"; fi
+run=$( [ -n "$img" ] && docker run --rm "$img" 2>/dev/null) || run="<ошибка docker run>"
+if [ "$run" = "version=v9.9.9 commit=abc" ]; then
+  pass "image: $img печатает version=v9.9.9 commit=abc"
+else
+  fail "image: образ '$img' напечатал '$run'"
+  tail -n 20 "$errlog"
+fi
+user=$( [ -n "$img" ] && docker inspect -f '{{.Config.User}}' "$img" 2>/dev/null) || user=""
+case "$user" in
+65532 | 65532:* | nonroot | nonroot:*) pass "image: пользователь $user" ;;
+*) fail "image: пользователь '$user', ожидался 65532/nonroot" ;;
+esac
+
+# --- image: без MAIN_PACKAGE и с двумя каталогами в cmd/ — ошибка с подсказкой ---
+make_copy "$service"
+mkdir -p "$COPY/cmd/other"
+cp "$COPY/cmd/fixture-service/main.go" "$COPY/cmd/other/main.go"
+out=$(task -d "$COPY" image PUSH=false 2>&1) && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q 'MAIN_PACKAGE'; then
+  pass "image: два каталога в cmd/ без MAIN_PACKAGE — ошибка с подсказкой"
+else
+  fail "image с двумя каталогами в cmd/: код $rc, подсказки про MAIN_PACKAGE нет"
+  printf '%s\n' "$out" | tail -n 20
 fi
 
 if [ "$fails" -ne 0 ]; then
