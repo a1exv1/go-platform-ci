@@ -10,7 +10,7 @@ tmps=""
 
 cleanup() {
   for d in $tmps; do rm -rf "$d"; done
-  rm -f "$fixture/report.xml" "$fixture/coverage.out"
+  rm -f "$fixture/report.xml" "$fixture/coverage.out" "$fixture/.golangci.yml"
 }
 trap cleanup EXIT
 
@@ -77,6 +77,49 @@ make_copy
 git -C "$COPY" rm -q -f greet/greet_gen.go
 git -C "$COPY" -c user.name=t -c user.email=t@example.com commit -q -m rm
 check "generate-check падает на новом неотслеживаемом файле" fail task -d "$COPY" generate-check
+
+# --- lint: эталон + .golangci.local.yml, golangci-lint из .bin/ ---
+header='# Сгенерировано task lint-config из golangci/base.yml go-platform-ci и .golangci.local.yml. Не редактировать.'
+out=$(task -d "$fixture" lint 2>&1) && rc=0 || rc=$?
+if [ "$rc" -eq 0 ]; then pass "lint на фикстуре: код 0"; else
+  fail "lint на фикстуре (код $rc)"
+  printf '%s\n' "$out" | tail -n 20
+fi
+cfg="$fixture/.golangci.yml"
+if [ -f "$cfg" ] && [ "$(head -n 1 "$cfg")" = "$header" ] &&
+  grep -Eq '^[[:space:]]+platform:' "$cfg" && grep -Eq '^[[:space:]]+local-greet-no-http:' "$cfg"; then
+  pass ".golangci.yml: заголовок, правило platform и правило из .golangci.local.yml"
+else
+  fail ".golangci.yml не содержит заголовка или правил platform/local-greet-no-http"
+fi
+
+# --- отрицательный случай: net/http в greet запрещён локальным правилом ---
+make_copy
+cat >"$COPY/greet/status.go" <<'GO'
+package greet
+
+import "net/http"
+
+// StatusOK — код успешного ответа.
+const StatusOK = http.StatusOK
+GO
+out=$(task -d "$COPY" lint 2>&1) && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q depguard; then
+  pass "lint падает на net/http в greet (depguard)"
+else
+  fail "lint на net/http в greet: код $rc, depguard в выводе не найден"
+  printf '%s\n' "$out" | tail -n 20
+fi
+
+# --- без .golangci.local.yml: конфиг равен эталону с заголовком ---
+make_copy
+rm -f "$COPY/.golangci.local.yml"
+check "lint без .golangci.local.yml" ok task -d "$COPY" lint
+if { echo "$header"; cat "$root/golangci/base.yml"; } | cmp -s - "$COPY/.golangci.yml"; then
+  pass ".golangci.yml без локальной части равен эталону с заголовком"
+else
+  fail ".golangci.yml без локальной части отличается от эталона с заголовком"
+fi
 
 if [ "$fails" -ne 0 ]; then
   echo "ИТОГ: провалено проверок: $fails"

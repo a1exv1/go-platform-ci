@@ -1,0 +1,13 @@
+# Локальная часть конфига golangci-lint фикстуры: дописывается к эталону
+# golangci/base.yml задачей lint-config. Имена правил — с префиксом local-.
+linters:
+  settings:
+    depguard:
+      rules:
+        local-greet-no-http:
+          files:
+            - "**/greet/*.go"
+            - "!$test"
+          deny:
+            - pkg: net/http
+              desc: greet не зависит от HTTP

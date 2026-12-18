@@ -10,8 +10,117 @@ env:
 vars:
   GOTESTSUM_VERSION: "v1.13.0" # renovate: datasource=go depName=gotest.tools/gotestsum
   GOVULNCHECK_VERSION: "v1.11.0" # renovate: datasource=go depName=golang.org/x/vuln
+  GOLANGCI_LINT_VERSION: "v2.16.0" # renovate: datasource=github-releases depName=golangci/golangci-lint
+  YQ_VERSION: "v4.55.1" # renovate: datasource=go depName=github.com/mikefarah/yq/v4
 
 tasks:
+  lint-install:
+    desc: Ставит golangci-lint {{.GOLANGCI_LINT_VERSION}} в ./.bin официальным скриптом
+    status:
+      - test "$(.bin/golangci-lint version --short 2>/dev/null)" = "{{trimPrefix "v" .GOLANGCI_LINT_VERSION}}"
+    cmds:
+      - curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b .bin {{.GOLANGCI_LINT_VERSION}}
+
+  lint-config:
+    desc: Собирает .golangci.yml из эталона golangci/base.yml и .golangci.local.yml
+    # PLATFORM_TASKFILE подменяет адрес этого Taskfile (по умолчанию {{.TASKFILE}}), например в тестах.
+    silent: true
+    cmds:
+      - |
+        set -eu
+        # >>> golangci-base-url
+        golangci_base_url() {
+          in=$1
+          case "$in" in
+          *://* | git@*) ;;
+          *)
+            # Локальный путь: <каталог taskfile>/../golangci/base.yml, абсолютный.
+            case "$in" in
+            /*) p=$in ;;
+            *) p="$PWD/$in" ;;
+            esac
+            d=${p%/*}
+            if up=$(cd "$d/.." 2>/dev/null && pwd); then
+              echo "$up/golangci/base.yml"
+            else
+              echo "${d%/*}/golangci/base.yml"
+            fi
+            return 0
+            ;;
+          esac
+          case "$in" in
+          https://raw.githubusercontent.com/*/*/*/*)
+            # Ref уже в пути: .../O/R/<ref>/<каталог>/go.yml.
+            d=${in%%\?*}
+            d=${d%/*}
+            echo "${d%/*}/golangci/base.yml"
+            return 0
+            ;;
+          esac
+          case "$in" in
+          *'?ref='* | *'&ref='*) ;;
+          *)
+            echo "golangci-base-url: в адресе нет ref ($in): укажите ?ref=vX.Y.Z в include Taskfile" >&2
+            return 2
+            ;;
+          esac
+          case "$in" in
+          https://github.com/*) rest=${in#https://github.com/} ;;
+          git@github.com:*) rest=${in#git@github.com:} ;;
+          git@github.com/*) rest=${in#git@github.com/} ;;
+          *)
+            echo "golangci-base-url: неподдерживаемый источник ($in): ожидается github.com или raw.githubusercontent.com" >&2
+            return 2
+            ;;
+          esac
+          case "$rest" in
+          *//*) ;;
+          *)
+            echo "golangci-base-url: неподдерживаемый адрес ($in): ожидается <repo>.git//<путь>?ref=vX.Y.Z" >&2
+            return 2
+            ;;
+          esac
+          repo=${rest%%//*}
+          repo=${repo%.git}
+          sub=${rest#*//}
+          sub=${sub%%\?*}
+          ref=${in#*[?&]ref=}
+          ref=${ref%%&*}
+          # Каталог эталона — соседний с каталогом taskfile: taskfiles/go.yml -> golangci/base.yml.
+          sub=${sub%/*}
+          case "$sub" in
+          */*) sub="${sub%/*}/" ;;
+          *) sub="" ;;
+          esac
+          echo "https://raw.githubusercontent.com/$repo/$ref/${sub}golangci/base.yml"
+        }
+        # <<< golangci-base-url
+        base=$(golangci_base_url {{shellQuote (default .TASKFILE .PLATFORM_TASKFILE)}})
+        mkdir -p .bin
+        case "$base" in
+        http://* | https://*)
+          curl -fsSL "$base" -o .bin/golangci-base.yml || {
+            echo "lint-config: не удалось скачать эталон $base" >&2
+            exit 1
+          }
+          ;;
+        *) cp "$base" .bin/golangci-base.yml ;;
+        esac
+        header='# Сгенерировано task lint-config из golangci/base.yml go-platform-ci и .golangci.local.yml. Не редактировать.'
+        if [ -f .golangci.local.yml ]; then
+          merged=$(go run github.com/mikefarah/yq/v4@{{.YQ_VERSION}} eval-all '. as $i ireduce ({}; . *+ $i)' .bin/golangci-base.yml .golangci.local.yml)
+          printf '%s\n%s\n' "$header" "$merged" >.bin/golangci.yml.tmp
+        else
+          { echo "$header"; cat .bin/golangci-base.yml; } >.bin/golangci.yml.tmp
+        fi
+        mv .bin/golangci.yml.tmp .golangci.yml
+
+  lint:
+    desc: golangci-lint run ./... с собранным .golangci.yml; LINT_ARGS дописываются к команде
+    deps: [lint-install, lint-config]
+    cmds:
+      - .bin/golangci-lint run ./... {{.LINT_ARGS}}
+
   test:
     desc: Юнит-тесты с -race, report.xml (JUnit) и coverage.out
     cmds:
