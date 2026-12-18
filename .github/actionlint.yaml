@@ -1,0 +1,7 @@
+# Настройки actionlint (task lint).
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      # job.workflow_ref/sha/repository есть в документации GitHub (контекст job),
+      # но actionlint v1.7.12 их ещё не знает.
+      - 'property "workflow_(ref|sha|repository)" is not defined in object type'

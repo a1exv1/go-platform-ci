@@ -2,12 +2,20 @@ version: "3"
 
 # Задачи самого репозитория ci. Наполняются в следующих задачах плана.
 
+vars:
+  ACTIONLINT_VERSION: "v1.7.12" # renovate: datasource=go depName=github.com/rhysd/actionlint
+  ZIZMOR_VERSION: "1.33.1" # renovate: datasource=pypi depName=zizmor
+
 tasks:
   lint:
     desc: Проверить репозиторий линтерами
     cmds:
       - npx --yes --package renovate@45.40.1 renovate-config-validator --strict renovate/*.json renovate.json
-      - echo "остальные линтеры наполняются в задаче 11"
+      # shellcheck и pyflakes отключены: на раннере GitHub они есть, локально — не всегда,
+      # а task lint обязан давать одинаковый результат локально и в CI.
+      - go run github.com/rhysd/actionlint/cmd/actionlint@{{.ACTIONLINT_VERSION}} -shellcheck= -pyflakes=
+      # Онлайн-аудиты zizmor выполняются, если задан GH_TOKEN (в CI задан всегда).
+      - uvx zizmor@{{.ZIZMOR_VERSION}} --min-severity medium .github/workflows
 
   test:
     desc: Запустить все тесты репозитория

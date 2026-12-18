@@ -1,0 +1,336 @@
+name: go-library
+
+# Переиспользуемый workflow библиотек платформы.
+# Подключение: jobs.ci.uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@vX.Y.Z
+# Команды проверок живут в общем Taskfile (taskfiles/go.yml), workflow их только организует.
+# По расписанию (event schedule) выполняется только vuln.
+
+on:
+  workflow_call:
+    inputs:
+      go-versions:
+        description: Матрица Go для test, строка JSON-массива (пусто — GO_OLDSTABLE и GO_STABLE ниже)
+        type: string
+        default: ""
+      go-version:
+        description: Версия Go для остальных задач (пусто — GO_STABLE ниже)
+        type: string
+        default: ""
+      working-directory:
+        description: Каталог модуля относительно корня репозитория (нужен фикстурам ci)
+        type: string
+        default: "."
+      task-version:
+        description: Версия Task
+        type: string
+        default: "3.55.0"
+      schedule-only:
+        description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
+        type: boolean
+        default: false
+
+permissions: {}
+
+# task --trusted-hosts github.com: удалённые Taskfile с github.com принимаются без вопроса
+# (узкая замена --yes).
+env:
+  # Версии Go по умолчанию: N-1 и N. Патчи поднимает Renovate (customManagers в renovate/default.json).
+  GO_OLDSTABLE: "1.26.12" # renovate: datasource=golang-version depName=golang
+  GO_STABLE: "1.27.5" # renovate: datasource=golang-version depName=golang
+  GOTOOLCHAIN: local
+
+jobs:
+  # Вычисляет версии Go: env недоступен в strategy.matrix, поэтому — через выходы задачи.
+  setup:
+    name: setup
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      go-versions: ${{ steps.go.outputs.versions }}
+      go-version: ${{ steps.go.outputs.version }}
+    steps:
+      - name: Версии Go
+        id: go
+        env:
+          IN_VERSIONS: ${{ inputs.go-versions }}
+          IN_VERSION: ${{ inputs.go-version }}
+        run: |
+          set -eu
+          re='^[0-9]+(\.[0-9x]+)*([a-z]+[0-9]*)?$'
+          if [ -n "$IN_VERSIONS" ]; then
+            if ! versions=$(printf '%s' "$IN_VERSIONS" | jq -c -e --arg re "$re" \
+              'if type == "array" and length > 0 and all(.[]; type == "string" and test($re)) then . else error("bad") end' 2>/dev/null); then
+              echo "::error title=go-versions::вход go-versions должен быть JSON-массивом строк-версий, например [\"1.26.12\",\"1.27.5\"]; получено: $IN_VERSIONS"
+              exit 1
+            fi
+          else
+            versions=$(jq -cn --arg a "$GO_OLDSTABLE" --arg b "$GO_STABLE" '[$a, $b]')
+          fi
+          version=${IN_VERSION:-$GO_STABLE}
+          if ! printf '%s' "$version" | grep -Eq "$re"; then
+            echo "::error title=go-version::вход go-version должен быть версией Go, например 1.27.5; получено: $version"
+            exit 1
+          fi
+          echo "versions=$versions" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Go: матрица $versions, остальные задачи $version"
+
+  version-check:
+    name: version-check
+    needs: setup
+    if: github.event_name != 'schedule' && !inputs.schedule-only
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Скрипт берётся из той же версии go-platform-ci, что и сам workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          persist-credentials: false
+      - name: Версия workflow = ?ref= в Taskfile.yml
+        env:
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          CALLER_REPOSITORY: ${{ github.repository }}
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          bash .platform-ci/scripts/version-check.sh "$WORKFLOW_REF" "$WORKFLOW_SHA" \
+            "$WORKFLOW_REPOSITORY" "$CALLER_REPOSITORY" "$WORKDIR/Taskfile.yml"
+
+  lint:
+    name: lint
+    needs: setup
+    if: github.event_name != 'schedule' && !inputs.schedule-only
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: Установить golangci-lint
+        id: install
+        run: |
+          task --trusted-hosts github.com lint-install
+          echo "version=$(.bin/golangci-lint version --short)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ steps.install.outputs.version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-${{ steps.install.outputs.version }}-
+      - name: task lint
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+          GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
+        run: |
+          # SARIF для code scanning и обычный текстовый вывод в лог; пути — от корня репозитория.
+          task --trusted-hosts github.com lint LINT_ARGS="--output.sarif.path=golangci.sarif --output.text.path=stdout --path-prefix=$WORKDIR"
+      # PR из форка получает токен только на чтение — загрузка SARIF там невозможна.
+      - name: SARIF в code scanning
+        if: >-
+          !cancelled() && hashFiles(format('{0}/golangci.sarif', inputs.working-directory)) != '' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ inputs.working-directory }}/golangci.sarif
+          category: ${{ inputs.working-directory == '.' && 'golangci-lint' || format('golangci-lint/{0}', inputs.working-directory) }}
+
+  tidy:
+    name: tidy
+    needs: setup
+    if: github.event_name != 'schedule' && !inputs.schedule-only
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: task tidy-check
+        run: task --trusted-hosts github.com tidy-check
+
+  generate:
+    name: generate
+    needs: setup
+    if: github.event_name != 'schedule' && !inputs.schedule-only
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: task generate-check
+        run: task --trusted-hosts github.com generate-check
+
+  test:
+    name: test (go ${{ matrix.go }})
+    needs: setup
+    if: github.event_name != 'schedule' && !inputs.schedule-only
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ${{ fromJSON(needs.setup.outputs.go-versions) }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ github.ref }}-${{ inputs.working-directory }}-${{ matrix.go }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: task test
+        id: test
+        run: task --trusted-hosts github.com test
+      - name: Итог в сводку задачи
+        if: ${{ !cancelled() }}
+        env:
+          GO_VERSION: ${{ matrix.go }}
+          OUTCOME: ${{ steps.test.outcome }}
+        run: |
+          {
+            echo "### test, Go $GO_VERSION: $OUTCOME"
+            if [ -f report.xml ]; then
+              # Корневой <testsuites> gotestsum: tests, failures, errors.
+              head=$(grep -m1 -o '<testsuites[^>]*>' report.xml || true)
+              attr() { printf '%s' "$head" | sed -n "s/.* $1=\"\([0-9]*\)\".*/\1/p"; }
+              echo "Тесты: $(attr tests), упало: $(attr failures), ошибок: $(attr errors)"
+            fi
+            if [ -f coverage.out ]; then
+              echo "Покрытие: $(go tool cover -func=coverage.out | awk '/^total:/ {print $NF}')"
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: JUnit артефактом
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-go${{ matrix.go }}
+          path: ${{ inputs.working-directory }}/report.xml
+          if-no-files-found: warn
+
+  integration:
+    name: integration
+    needs: setup
+    if: github.event_name != 'schedule' && !inputs.schedule-only
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      # Без *_integration_test.go задача завершается успешно, не ставя Go.
+      - name: Есть ли интеграционные тесты
+        id: has
+        run: |
+          has=$(task --trusted-hosts github.com has-integration)
+          echo "integration=$has" >>"$GITHUB_OUTPUT"
+          if [ "$has" != true ]; then
+            echo "### integration: нет *_integration_test.go, пропущено" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.has.outputs.integration == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - name: task test-integration
+        if: steps.has.outputs.integration == 'true'
+        run: task --trusted-hosts github.com test-integration
+
+  vuln:
+    name: vuln
+    needs: setup
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: task vuln
+        run: task --trusted-hosts github.com vuln
