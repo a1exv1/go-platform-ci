@@ -41,6 +41,7 @@ make_copy() {
   tmps="$tmps $COPY"
   cp -R "$src/." "$COPY/"
   rm -f "$COPY/report.xml" "$COPY/coverage.out" "$COPY/.golangci.yml"
+  rm -rf "$COPY/.bin"
   sed "s#\.\./\.\./taskfiles/#$root/taskfiles/#" "$src/Taskfile.yml" >"$COPY/Taskfile.yml"
   (cd "$COPY" && git init -q && git add -A &&
     git -c user.name=t -c user.email=t@example.com commit -q -m init)
@@ -196,20 +197,36 @@ rm -f "$COPY/api/proto/fixture/v1/fixture.proto.orig"
 check "service: proto-breaking падает на удалённом поле" fail task -d "$COPY" proto-breaking
 
 # --- image: ko собирает образ в локальный Docker, ldflags подставлены ---
-make_copy "$service"
-errlog="$COPY/.image.log"
-img=$(task -d "$COPY" image PUSH=false VERSION=v9.9.9 COMMIT=abc \
-  BUILDINFO_PACKAGE=github.com/a1exv1/go-platform-ci/tests/go-service/internal/buildinfo \
-  2>"$errlog" | tail -n 1) || img=""
-# ko добавляет и тег latest — его тоже убирает cleanup.
-if [ -n "$img" ]; then images="$images $img ${img%:*}:latest"; fi
-run=$( [ -n "$img" ] && docker run --rm "$img" 2>/dev/null) || run="<ошибка docker run>"
-if [ "$run" = "version=v9.9.9 commit=abc" ]; then
-  pass "image: $img печатает version=v9.9.9 commit=abc"
-else
-  fail "image: образ '$img' напечатал '$run'"
-  tail -n 20 "$errlog"
-fi
+# build_image <описание> [переменные task...] — собирает образ в новой копии фикстуры
+# сервиса и проверяет, что он печатает version=v9.9.9 commit=abc; ссылка — в img.
+build_image() {
+  desc=$1
+  shift
+  make_copy "$service"
+  img=""
+  rc=0
+  task -d "$COPY" image PUSH=false VERSION=v9.9.9 COMMIT=abc \
+    BUILDINFO_PACKAGE=github.com/a1exv1/go-platform-ci/tests/go-service/internal/buildinfo \
+    "$@" >"$COPY/.image.out" 2>"$COPY/.image.log" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "image ($desc): код $rc"
+    tail -n 20 "$COPY/.image.log"
+    return 0
+  fi
+  img=$(tail -n 1 "$COPY/.image.out")
+  # ko добавляет и тег latest — его тоже убирает cleanup.
+  if [ -n "$img" ]; then images="$images $img ${img%:*}:latest"; fi
+  run=$( [ -n "$img" ] && docker run --rm "$img" 2>/dev/null) || run="<ошибка docker run>"
+  if [ "$run" = "version=v9.9.9 commit=abc" ]; then
+    pass "image ($desc): $img печатает version=v9.9.9 commit=abc"
+  else
+    fail "image ($desc): образ '$img' напечатал '$run'"
+    tail -n 20 "$COPY/.image.log"
+  fi
+}
+
+build_image "MAIN_PACKAGE со слешем в конце" MAIN_PACKAGE=./cmd/fixture-service/
+build_image "MAIN_PACKAGE по умолчанию"
 user=$( [ -n "$img" ] && docker inspect -f '{{.Config.User}}' "$img" 2>/dev/null) || user=""
 case "$user" in
 65532 | 65532:* | nonroot | nonroot:*) pass "image: пользователь $user" ;;
