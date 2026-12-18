@@ -1,7 +1,8 @@
 name: ci
 
-# CI самого go-platform-ci: линтеры, тесты скриптов, прогон taskfiles на фикстурах
-# и вызов reusable workflow на фикстурах из этого же коммита.
+# CI самого go-platform-ci: линтеры workflows и пресетов, проверки workflows, корневой модуль
+# (CLI platform-ci) через go-library.yml — его интеграционные тесты гоняют taskfiles на фикстурах
+# и Renovate, — и вызов reusable workflow на фикстурах из этого же коммита.
 
 on:
   pull_request:
@@ -26,8 +27,8 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
-  lint:
-    name: lint
+  lint-ci:
+    name: lint-ci
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -48,14 +49,14 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
-      - name: task lint
+      - name: task lint-ci
         env:
           # Онлайн-аудиты zizmor (подмена коммитов, уязвимые actions) — токен только на чтение.
           GH_TOKEN: ${{ github.token }}
-        run: task lint
+        run: task lint-ci
 
-  scripts:
-    name: scripts
+  workflows:
+    name: workflows
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -63,38 +64,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Go — для yq в scripts/test/workflows_test.sh (go run, версия из taskfiles/go.yml).
+      # Go — для yq в scripts/test/workflows_test.sh (go run, версия YQ_VERSION из Taskfile.yml).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
-      - name: task test-scripts
-        run: task test-scripts
+      - name: task test-workflows
+        run: task test-workflows
 
-  fixtures:
-    name: fixtures
-    runs-on: ubuntu-24.04
+  # Корневой модуль (CLI platform-ci) — как любая библиотека платформы. Его интеграционные тесты
+  # (internal/fixtures) гоняют taskfiles на фикстурах tests/ и сухой прогон Renovate.
+  root:
+    name: root
+    uses: ./.github/workflows/go-library.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: "**/go.sum"
-      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
-        with:
-          version: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
-      - name: task test-fixtures
-        run: task test-fixtures
+      security-events: write
+    with:
+      working-directory: .
+      schedule-only: ${{ inputs.simulate-schedule == true }}
+      artifact-prefix: root-
 
   fixture-library:
     name: fixture-library
@@ -140,7 +132,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint, scripts, fixtures, fixture-library, fixture-service, fixture-upgrade]
+    needs: [lint-ci, workflows, root, fixture-library, fixture-service, fixture-upgrade]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

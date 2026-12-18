@@ -24,6 +24,10 @@ on:
         description: Версия Task
         type: string
         default: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      trusted-hosts:
+        description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
+        type: string
+        default: github.com
       schedule-only:
         description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
         type: boolean
@@ -35,9 +39,10 @@ on:
 
 permissions: {}
 
-# task --trusted-hosts github.com: удалённые Taskfile с github.com принимаются без вопроса
-# (узкая замена --yes).
+# task --trusted-hosts "$TRUSTED_HOSTS": удалённые Taskfile с этих хостов принимаются без вопроса
+# (узкая замена --yes); вход trusted-hosts, по умолчанию github.com.
 env:
+  TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
   # Версии Go по умолчанию: N-1 и N. Патчи поднимает Renovate (customManagers в renovate/default.json).
   GO_OLDSTABLE: "1.26.12" # renovate: datasource=golang-version depName=golang
   GO_STABLE: "1.27.5" # renovate: datasource=golang-version depName=golang
@@ -93,23 +98,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Скрипт берётся из той же версии go-platform-ci, что и сам workflow.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .platform-ci
-          persist-credentials: false
+          go-version: ${{ needs.setup.outputs.go-version }}
+          cache-dependency-path: "**/go.sum"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      # platform-ci — той версии, что в ?ref= Taskfile; адаптер сверяет её со своей.
       - name: Версия workflow = ?ref= в Taskfile.yml
+        working-directory: ${{ inputs.working-directory }}
         env:
           WORKFLOW_REF: ${{ job.workflow_ref }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
-          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          CALLER_REPOSITORY: ${{ github.repository }}
-          WORKDIR: ${{ inputs.working-directory }}
+          ALLOWED_REPOS: ${{ github.server_url }}/${{ job.workflow_repository }}
         run: |
-          bash .platform-ci/scripts/version-check.sh "$WORKFLOW_REF" "$WORKFLOW_SHA" \
-            "$WORKFLOW_REPOSITORY" "$CALLER_REPOSITORY" "$WORKDIR/Taskfile.yml"
+          task --trusted-hosts "$TRUSTED_HOSTS" version-check \
+            WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA" ALLOWED_REPOS="$ALLOWED_REPOS"
 
   lint:
     name: lint
@@ -139,7 +144,7 @@ jobs:
       - name: Установить golangci-lint
         id: install
         run: |
-          task --trusted-hosts github.com lint-install
+          task --trusted-hosts "$TRUSTED_HOSTS" lint-install
           echo "version=$(.bin/golangci-lint version --short)" >>"$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -153,7 +158,7 @@ jobs:
           GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
         run: |
           # SARIF для code scanning и обычный текстовый вывод в лог; пути — от корня репозитория.
-          task --trusted-hosts github.com lint LINT_ARGS="--output.sarif.path=golangci.sarif --output.text.path=stdout --path-prefix=$WORKDIR"
+          task --trusted-hosts "$TRUSTED_HOSTS" lint LINT_ARGS="--output.sarif.path=golangci.sarif --output.text.path=stdout --path-prefix=$WORKDIR"
       # PR из форка получает токен только на чтение — загрузка SARIF там невозможна.
       - name: SARIF в code scanning
         if: >-
@@ -189,7 +194,7 @@ jobs:
         with:
           version: ${{ inputs.task-version }}
       - name: task tidy-check
-        run: task --trusted-hosts github.com tidy-check
+        run: task --trusted-hosts "$TRUSTED_HOSTS" tidy-check
 
   generate:
     name: generate
@@ -216,7 +221,7 @@ jobs:
         with:
           version: ${{ inputs.task-version }}
       - name: task generate-check
-        run: task --trusted-hosts github.com generate-check
+        run: task --trusted-hosts "$TRUSTED_HOSTS" generate-check
 
   test:
     name: test (go ${{ matrix.go }})
@@ -248,7 +253,7 @@ jobs:
           version: ${{ inputs.task-version }}
       - name: task test
         id: test
-        run: task --trusted-hosts github.com test
+        run: task --trusted-hosts "$TRUSTED_HOSTS" test
       - name: Итог в сводку задачи
         if: ${{ !cancelled() }}
         env:
@@ -299,7 +304,7 @@ jobs:
       - name: Есть ли интеграционные тесты
         id: has
         run: |
-          has=$(task --trusted-hosts github.com has-integration)
+          has=$(task --trusted-hosts "$TRUSTED_HOSTS" has-integration)
           echo "integration=$has" >>"$GITHUB_OUTPUT"
           if [ "$has" != true ]; then
             echo "### integration: нет *_integration_test.go, пропущено" >>"$GITHUB_STEP_SUMMARY"
@@ -311,7 +316,7 @@ jobs:
           cache-dependency-path: "**/go.sum"
       - name: task test-integration
         if: steps.has.outputs.integration == 'true'
-        run: task --trusted-hosts github.com test-integration
+        run: task --trusted-hosts "$TRUSTED_HOSTS" test-integration
 
   vuln:
     name: vuln
@@ -337,4 +342,4 @@ jobs:
         with:
           version: ${{ inputs.task-version }}
       - name: task vuln
-        run: task --trusted-hosts github.com vuln
+        run: task --trusted-hosts "$TRUSTED_HOSTS" vuln
