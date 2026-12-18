@@ -15,9 +15,15 @@ tasks:
       - task: test-fixtures
 
   test-scripts:
-    desc: Тесты скриптов из scripts/
+    desc: Тесты скриптов из scripts/ (все scripts/test/*_test.sh)
     cmds:
-      - echo "наполняется в задаче 3"
+      - |
+        rc=0
+        for t in scripts/test/*_test.sh; do
+          echo "== $t"
+          "$t" || rc=1
+        done
+        exit $rc
 
   test-fixtures:
     desc: Проверка taskfiles и workflows на фикстурах из tests/
