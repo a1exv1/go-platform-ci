@@ -286,7 +286,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | Задача | Что делает |
 |---|---|
 | `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`; `LINT_ARGS` дописываются к команде |
-| `lint-install` | ставит golangci-lint `GOLANGCI_LINT_VERSION` в `./.bin` официальным скриптом (пропускается, если нужная версия уже стоит) |
+| `lint-install` | ставит golangci-lint `GOLANGCI_LINT_VERSION` в `./.bin` официальным скриптом `install.sh` из тега той же версии (пропускается, если нужная версия уже стоит) |
 | `lint-config` | собирает `.golangci.yml` из `golangci/base.yml` той же версии `ci` и `.golangci.local.yml` |
 | `test` | юнит-тесты с `-race` через gotestsum: `report.xml` (JUnit), `coverage.out` и строка `total:` |
 | `test-integration` | интеграционные тесты (`-tags integration`, файлы `*_integration_test.go`) |
@@ -426,12 +426,12 @@ testcontainers запускает служебный контейнер ryuk, к
 
 | Пресет | Для кого | Что делает |
 |---|---|---|
-| `default` | основа остальных | `config:recommended`, `:configMigration`, `minimumReleaseAge: 3 days`; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для `?ref=` в include Taskfile `ci` и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci` |
+| `default` | основа остальных | `config:recommended`, `:configMigration`, `minimumReleaseAge: 3 days`; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для `?ref=` в include Taskfile `ci` и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidy]` |
 | `library` | библиотеки | `default`, но `go.mod` не обновляется (минимальные версии зависимостей); исключение — PR об уязвимостях |
 | `service` | сервисы | `default`, но модули `github.com/a1exv1/go-platform-*` не обновляются отдельно (приходят с релизом шаблона) |
 | `template` | шаблон сервисов | `default` без исключений |
 
-Политика Go: патчи — одной группой `go toolchain`; минорные версии Renovate не предлагает (новую версию Go добавляют руками в матрицу N-1 и N); мажорные — только после подтверждения в Dependency Dashboard. Actions закреплены полным SHA с тегом в комментарии, Renovate обновляет SHA и комментарий вместе.
+Политика Go: патчи — одной группой `go toolchain` (`separateMinorPatch: true`: без него Renovate кладёт патч в минорное обновление, и он выключается вместе с минором); минорные версии Renovate не предлагает (новую версию Go добавляют руками в матрицу N-1 и N); мажорные — только после подтверждения в Dependency Dashboard. Версию Task (`task-version` и `setup-task`) Renovate берёт из релизов `go-task/task` без префикса `v`. Actions закреплены полным SHA с тегом в комментарии, Renovate обновляет SHA и комментарий вместе.
 
 Версия `ci` в вызовах workflow, в `?ref=` Taskfile и в теге пресета поднимается одним PR (группа `go-platform-ci`), иначе `version-check` упадёт на расхождении.
 
@@ -449,6 +449,8 @@ testcontainers запускает служебный контейнер ryuk, к
    ```
 
    Для первого выпуска — `[X.Y.Z]: https://github.com/<owner>/<repo>/releases/tag/vX.Y.Z`.
+
+   Текст релиза — раздел до следующего заголовка `## ` или до первой строки-определения ссылки `[x]: …`, что встретится раньше. Такая строка внутри раздела обрежет текст релиза: ссылки в разделе пишите встроенными, `[текст](url)`.
 2. Слить PR и дождаться зелёного `ci.yml` на коммите в `main`.
 3. Запустить выпуск на ветке `main`:
 
@@ -462,7 +464,7 @@ testcontainers запускает служебный контейнер ryuk, к
 - в CHANGELOG есть непустой раздел с датой запуска (UTC) и ссылки `[X.Y.Z]` и `[Unreleased]`;
 - последний запуск `ci.yml` по push в `main` на этом коммите завершён успешно.
 
-Затем задача `publish` в окружении `release` повторяет проверку тегов и CHANGELOG и вызывает `gh release create vX.Y.Z --target <SHA>` с текстом раздела CHANGELOG. Если задан `dispatch-workflow`, она затем запускает этот workflow на теге (`gh workflow run <файл> --ref vX.Y.Z`); у сервиса так публикуется образ `vX.Y.Z`. Если запуск не удался, выпуск уже сделан: шаг падает с командой для ручного запуска.
+Затем задача `publish` в окружении `release` повторяет проверку тегов и CHANGELOG и вызывает `gh release create vX.Y.Z --target <SHA>` с текстом раздела CHANGELOG. После этого она через API проверяет, что тег `vX.Y.Z` указывает на проверенный коммит; если тег успели создать раньше на другом коммите, Release оказался на чужом теге — шаг падает, нужны ручные действия. Если задан `dispatch-workflow`, она затем запускает этот workflow на теге (`gh workflow run <файл> --ref vX.Y.Z`); у сервиса так публикуется образ `vX.Y.Z`. Если запуск не удался, выпуск уже сделан: шаг падает с командой для ручного запуска.
 
 Если дата в разделе не совпала с датой запуска (выпуск перенесли на другой день), дату правят PR в `main` и запускают выпуск заново.
 
@@ -500,6 +502,8 @@ testcontainers запускает служебный контейнер ryuk, к
 ```sh
 gh workflow run release-ci.yml --ref main -f version=vX.Y.Z
 ```
+
+`release-ci.yml` передаёт `dispatch-workflow: ci.yml`: после выпуска `ci.yml` запускается на теге и проверяет путь публикации образа по тегу — фикстура сервиса публикуется как `ghcr.io/a1exv1/go-platform-ci/fixture-service:vX.Y.Z`.
 
 ## Разработка
 
