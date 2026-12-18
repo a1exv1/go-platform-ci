@@ -1,11 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Сервисы платформы: как default, но модули платформы не обновляются отдельно (идут с релизом шаблона)",
+  "description": "Сервисы платформы: как default, плюс модули платформы обновляются прямо в сервисе одной группой, одним PR (ADR 0008 шаблона)",
   "extends": ["./default"],
   "packageRules": [
     {
+      "description": "Все модули платформы — одна группа: набор версий проверяется CI сервиса целиком",
       "matchPackageNames": ["github.com/a1exv1/go-platform-*"],
-      "enabled": false
+      "groupName": "go-platform modules"
     }
   ]
 }
