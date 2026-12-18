@@ -1,0 +1,24 @@
+name: release
+
+# Выпуск самого go-platform-ci по кнопке: тот же release.yml, что у потребителей, из этого коммита.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Версия выпуска vX.Y.Z
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  release:
+    name: release
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+      actions: read
+    with:
+      version: ${{ inputs.version }}
+      ci-workflow: ci.yml

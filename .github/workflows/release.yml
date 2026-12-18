@@ -1,0 +1,148 @@
+name: release
+
+# Переиспользуемый workflow выпуска версии по кнопке: сначала проверки, потом тег и GitHub Release.
+# Тег, попавший в proxy.golang.org, заменить нельзя, поэтому тег создаётся только после того,
+# как все проверки прошли, и только этим workflow.
+#
+# Подключение у потребителя (.github/workflows/release.yml):
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         version: { description: "Версия vX.Y.Z", type: string, required: true }
+#   permissions: {}
+#   jobs:
+#     release:
+#       uses: a1exv1/go-platform-ci/.github/workflows/release.yml@vX.Y.Z
+#       permissions:
+#         contents: write # тег и Release (получает только задача publish)
+#         actions: read # результат CI на коммите
+#       with:
+#         version: ${{ inputs.version }}
+#
+# Порядок выпуска: раздел «## [X.Y.Z] - <дата UTC>» и ссылки внизу CHANGELOG.md попадают в main
+# через PR, CI на этом коммите зелёный, затем запуск по кнопке на ветке main.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Версия выпуска vX.Y.Z
+        type: string
+        required: true
+      ci-workflow:
+        description: Файл workflow CI, чей последний запуск на коммите (push в main) должен быть успешным
+        type: string
+        default: ci.yml
+
+permissions: {}
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Запуск по main, main не ушёл вперёд
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          if [ "$REF" != refs/heads/main ]; then
+            echo "::error title=release::выпуск запускается только на ветке main, а запущен на $REF"
+            exit 1
+          fi
+          # Свежее состояние main из API: после запуска в main мог прийти новый коммит.
+          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [ "$main" != "$SHA" ]; then
+            echo "::error title=release::main ушёл вперёд: запуск на $SHA, а main сейчас $main; запустите выпуск заново"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Скрипты берутся из той же версии go-platform-ci, что и сам workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          persist-credentials: false
+      - name: CHANGELOG и теги
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          # Теги из API, а не из клона: так видны и теги, созданные после запуска.
+          gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' |
+            sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
+          # Дата выпуска — UTC, как у раннера.
+          bash .platform-ci/scripts/release-check.sh "$VERSION" CHANGELOG.md "$(date -u +%F)" "$RUNNER_TEMP/tags.txt"
+      - name: CI на коммите зелёный
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          CI_WORKFLOW: ${{ inputs.ci-workflow }}
+        run: |
+          set -eu
+          # Запуски новее — раньше; берётся последний завершённый запуск по push в main.
+          runs=$(gh run list --workflow "$CI_WORKFLOW" --commit "$SHA" --event push --branch main \
+            --json conclusion,status,event,databaseId --limit 50)
+          last=$(printf '%s' "$runs" | jq -c '[.[] | select(.status == "completed")][0] // empty')
+          if [ -z "$last" ]; then
+            echo "::error title=release::нет завершённого запуска $CI_WORKFLOW по push в main на $SHA; дождитесь CI и запустите выпуск заново"
+            exit 1
+          fi
+          conclusion=$(printf '%s' "$last" | jq -r .conclusion)
+          id=$(printf '%s' "$last" | jq -r .databaseId)
+          if [ "$conclusion" != success ]; then
+            echo "::error title=release::последний запуск $CI_WORKFLOW на $SHA (run $id) завершился: $conclusion"
+            exit 1
+          fi
+          echo "CI: запуск $id на $SHA успешен"
+
+  publish:
+    name: publish
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    # Выпуски одного репозитория идут по очереди и не отменяют друг друга.
+    concurrency:
+      group: platform-ci-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          persist-credentials: false
+      - name: Тег и GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          # Повторная проверка тегов под concurrency: пока шла задача check, параллельный
+          # выпуск мог создать этот или больший тег. gh release create с уже существующим
+          # тегом не падает, а вешает Release на старый тег, поэтому проверка обязательна.
+          gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' |
+            sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
+          bash .platform-ci/scripts/release-check.sh "$VERSION" CHANGELOG.md "$(date -u +%F)" "$RUNNER_TEMP/tags.txt"
+          bash .platform-ci/scripts/release-notes.sh "$VERSION" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
+          # Тег создаётся вместе с Release на проверенном коммите.
+          gh release create "$VERSION" --target "$SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "### Выпущен $VERSION ($SHA)" >>"$GITHUB_STEP_SUMMARY"
