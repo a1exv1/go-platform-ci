@@ -121,3 +121,14 @@ jobs:
       image-name: go-platform-ci/fixture-service
       schedule-only: ${{ inputs.simulate-schedule == true }}
       artifact-prefix: service-
+
+  # До выхода шаблона template-repository указывает на сам go-platform-ci: пока у него нет
+  # релизов, проверяется путь «релизов нет»; после v0.1.0 — «релиз найден, версии равны».
+  fixture-upgrade:
+    name: fixture-upgrade
+    uses: ./.github/workflows/platform-upgrade.yml
+    permissions:
+      contents: read
+    with:
+      template-repository: a1exv1/go-platform-ci
+      working-directory: tests/go-service
