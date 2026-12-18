@@ -1,0 +1,10 @@
+.scratch/
+CLAUDE.local.md
+.superpowers/
+.bin/
+.golangci.yml
+coverage.out
+report.xml
+go.work
+go.work.sum
+.task/
