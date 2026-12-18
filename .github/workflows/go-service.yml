@@ -260,15 +260,18 @@ jobs:
 
   # Публикация в ghcr.io: только push в main или тег v* при publish: true. Отдельная задача,
   # чтобы packages: write получала только она (права задачи статичны и не зависят от условий).
+  # Ждёт все проверки: красный коммит не публикуется. В if нет функции статуса, поэтому
+  # GitHub добавляет success() — задача выполнится, только если все needs успешны.
   image-publish:
     name: image-publish
-    needs: setup
+    needs: [setup, library, arch-lint, proto]
     if: needs.setup.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
     # Публикации не отменяются: на main и тегах cancel-in-progress выключен.
+    # Ожидающую публикацию (ещё не начатую) GitHub заменяет более новым push в тот же ref.
     concurrency:
       group: ${{ github.workflow }}-image-publish-${{ github.ref }}-${{ inputs.working-directory }}-platform-ci
       cancel-in-progress: false
