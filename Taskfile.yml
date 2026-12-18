@@ -22,4 +22,4 @@ tasks:
   test-fixtures:
     desc: Проверка taskfiles и workflows на фикстурах из tests/
     cmds:
-      - echo "наполняется в задаче 4"
+      - scripts/test/fixtures.sh

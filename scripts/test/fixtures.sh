@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Прогон общих задач из taskfiles/ на фикстурах tests/ и отрицательные случаи.
+# Запуск из любого каталога: scripts/test/fixtures.sh
+set -eu
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+fixture="$root/tests/go-library"
+fails=0
+tmps=""
+
+cleanup() {
+  for d in $tmps; do rm -rf "$d"; done
+  rm -f "$fixture/report.xml" "$fixture/coverage.out"
+}
+trap cleanup EXIT
+
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+
+# check <описание> <ожидаемый исход: ok|fail> <команда...>
+check() {
+  desc=$1 want=$2
+  shift 2
+  if "$@" >/dev/null 2>&1; then got=ok; else got=fail; fi
+  if [ "$got" = "$want" ]; then pass "$desc"; else fail "$desc (ожидалось $want, получено $got)"; fi
+}
+
+# Копия фикстуры во временном git-репозитории; include переписан на абсолютный путь.
+# Путь копии кладётся в COPY (подоболочка потеряла бы tmps).
+make_copy() {
+  COPY=$(mktemp -d)
+  tmps="$tmps $COPY"
+  cp -R "$fixture/." "$COPY/"
+  rm -f "$COPY/report.xml" "$COPY/coverage.out"
+  sed "s#\.\./\.\./taskfiles/go\.yml#$root/taskfiles/go.yml#" "$fixture/Taskfile.yml" >"$COPY/Taskfile.yml"
+  (cd "$COPY" && git init -q && git add -A &&
+    git -c user.name=t -c user.email=t@example.com commit -q -m init)
+}
+
+# --- test: report.xml и coverage.out, строка total ---
+rm -f "$fixture/report.xml" "$fixture/coverage.out"
+out=$(task -d "$fixture" test 2>&1) && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && [ -f "$fixture/report.xml" ] && [ -f "$fixture/coverage.out" ] &&
+  printf '%s\n' "$out" | grep -Eq 'total:[[:space:]]+\(statements\)[[:space:]]+[0-9.]+%'; then
+  pass "test: код 0, report.xml, coverage.out, total"
+else
+  fail "test (код $rc)"
+  printf '%s\n' "$out" | tail -n 20
+fi
+
+# --- положительные случаи на чистой копии ---
+make_copy
+good=$COPY
+check "tidy-check на чистой копии" ok task -d "$good" tidy-check
+check "generate-check на чистой копии" ok task -d "$good" generate-check
+
+hi=$(task -d "$good" has-integration 2>/dev/null) || hi="<ошибка>"
+if [ "$hi" = "false" ]; then pass "has-integration печатает false"; else fail "has-integration: '$hi'"; fi
+
+touch "$good/greet/x_integration_test.go"
+hi=$(task -d "$good" has-integration 2>/dev/null) || hi="<ошибка>"
+if [ "$hi" = "true" ]; then pass "has-integration печатает true"; else fail "has-integration: '$hi'"; fi
+
+# --- отрицательный случай: лишний require ---
+make_copy
+printf '\nrequire example.com/unused v1.0.0\n' >>"$COPY/go.mod"
+check "tidy-check падает на лишнем require" fail task -d "$COPY" tidy-check
+
+# --- отрицательный случай: испорченный сгенерированный файл ---
+make_copy
+echo '// порча' >>"$COPY/greet/greet_gen.go"
+git -C "$COPY" -c user.name=t -c user.email=t@example.com commit -q -a -m corrupt
+check "generate-check падает на испорченном файле" fail task -d "$COPY" generate-check
+
+# --- отрицательный случай: генератор создаёт новый неотслеживаемый файл ---
+make_copy
+git -C "$COPY" rm -q -f greet/greet_gen.go
+git -C "$COPY" -c user.name=t -c user.email=t@example.com commit -q -m rm
+check "generate-check падает на новом неотслеживаемом файле" fail task -d "$COPY" generate-check
+
+if [ "$fails" -ne 0 ]; then
+  echo "ИТОГ: провалено проверок: $fails"
+  exit 1
+fi
+echo "ИТОГ: все проверки пройдены"

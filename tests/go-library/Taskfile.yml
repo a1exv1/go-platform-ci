@@ -1,0 +1,7 @@
+version: "3"
+
+# Фикстура подключает общий Taskfile по локальному пути; потребители — удалённо.
+includes:
+  go:
+    taskfile: ../../taskfiles/go.yml
+    flatten: true
