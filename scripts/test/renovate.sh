@@ -47,16 +47,17 @@ includes:
     flatten: true
 YML
 
-# Потребитель: вызов reusable workflow и версия Go с аннотацией (форма для go-library.yml).
+# Потребитель: вызов reusable workflow.
 cat > "$repo/.github/workflows/ci.yml" <<'YML'
 name: ci
 on: [push]
 jobs:
   ci:
     uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.1.0
-    with:
-      go-versions: "1.27.5" # renovate: datasource=golang-version depName=golang
 YML
+
+# Настоящий go-library.yml: версии Go в env и закреплённые по SHA actions.
+cp "$root/.github/workflows/go-library.yml" "$repo/.github/workflows/"
 
 # Тег пресета: не в корне, чтобы Renovate не пытался разрешить его как конфиг тестового репозитория.
 cat > "$repo/docs/fixture/renovate.json" <<'JSON'
@@ -112,8 +113,26 @@ else
   has regex Taskfile.yml a1exv1/go-platform-ci v0.1.0 github-tags
   has regex docs/fixture/renovate.json a1exv1/go-platform-ci v0.1.0 github-tags
   has github-actions .github/workflows/ci.yml a1exv1/go-platform-ci v0.1.0 github-tags
-  # Go из аннотированного входа workflow.
-  has regex .github/workflows/ci.yml golang 1.27.5 golang-version
+  # go-library.yml: обе версии Go из env и actions, закреплённые SHA с тегом в комментарии.
+  gl=.github/workflows/go-library.yml
+  ver() { sed -n "s/^  $1: \"\([^\"]*\)\".*/\1/p" "$root/$gl"; }
+  has regex $gl golang "$(ver GO_OLDSTABLE)" golang-version
+  has regex $gl golang "$(ver GO_STABLE)" golang-version
+  has github-actions $gl actions/checkout v7.0.1 github-tags
+  has github-actions $gl actions/setup-go v7.1.0 github-tags
+  has github-actions $gl github/codeql-action v4.39.7 github-tags
+  # Закреплённые actions извлекаются вместе с digest (SHA из uses:).
+  nodigest=$(printf '%s' "$deps" | jq -r --arg f "$gl" '
+    .["github-actions"][]? | select(.packageFile == $f) | .deps[]?
+    | select(.depType == "action" and ((.currentDigest // "") | test("^[0-9a-f]{40}$") | not)) | .depName')
+  pinned=$(printf '%s' "$deps" | jq -r --arg f "$gl" '
+    [.["github-actions"][]? | select(.packageFile == $f) | .deps[]?
+    | select(.depType == "action" and ((.currentDigest // "") | test("^[0-9a-f]{40}$")))] | length')
+  if [ -z "$nodigest" ] && [ "$pinned" -ge 6 ]; then
+    pass "actions в $gl закреплены SHA ($pinned)"
+  else
+    fail "actions в $gl: без SHA '$nodigest', с SHA $pinned"
+  fi
 
   # Образ ko попадает в извлечение ровно один раз (строка не должна совпасть двумя шаблонами).
   base=$(printf '%s\n' "$flat" | awk -F'\t' '$3=="gcr.io/distroless/static-debian13"' | wc -l | tr -d ' ')
