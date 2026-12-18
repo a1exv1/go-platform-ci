@@ -1,0 +1,25 @@
+version: "3"
+
+# Задачи самого репозитория ci. Наполняются в следующих задачах плана.
+
+tasks:
+  lint:
+    desc: Проверить репозиторий линтерами
+    cmds:
+      - echo "наполняется в задаче 11"
+
+  test:
+    desc: Запустить все тесты репозитория
+    cmds:
+      - task: test-scripts
+      - task: test-fixtures
+
+  test-scripts:
+    desc: Тесты скриптов из scripts/
+    cmds:
+      - echo "наполняется в задаче 3"
+
+  test-fixtures:
+    desc: Проверка taskfiles и workflows на фикстурах из tests/
+    cmds:
+      - echo "наполняется в задаче 4"
