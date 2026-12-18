@@ -25,7 +25,7 @@
 - Переменные Taskfile `PLATFORM_MODULE_PREFIX`, `GOIMPORTS_LOCAL_PREFIX`, `RELEASE_PROXY_CHECK`; задачи `version-check`, `release-check`, `release-notes` (`go.yml`) и `platform-upgrade` (`service.yml`).
 - `version-check` понимает адреса include на любом хосте (https, ssh, `git@`) и список допустимых адресов репозитория `ci`; `release-check` принимает ссылки CHANGELOG в формах GitHub и GitLab; `env` нормализует окружение GitHub Actions и GitLab CI в ключи `PLATFORM_CI_*` (таблица — в README).
 - Вход `trusted-hosts` во всех reusable workflow; во `release.yml` и `platform-upgrade.yml` — ещё `go-version` и `task-version`.
-- CI корневого модуля через `go-library.yml`; проверки фикстур и Renovate — интеграционные тесты на Go (`internal/fixtures`).
+- CI корневого модуля через `go-library.yml`; проверки фикстур (тег `integration`) и Renovate (тег `renovate`, своя задача CI с Node.js 24) — тесты на Go (`internal/fixtures`).
 
 ### Удалено
 

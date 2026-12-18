@@ -1,10 +1,11 @@
-//go:build integration
+//go:build renovate
 
 package fixtures
 
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,16 +25,26 @@ func renovateVersion(t *testing.T) string {
 	return m[1]
 }
 
-// requireNode падает, если Node.js нет или он старше 22 (renovate его не поддерживает).
+// minNode — минимальный Node.js для renovate RENOVATE_VERSION (engines.node пакета renovate 45: >=24.10.0).
+var minNode = [2]int{24, 10}
+
+// requireNode падает (а не пропускает тест), если Node.js нет или он старше minNode.
 func requireNode(t *testing.T) {
 	t.Helper()
+	want := fmt.Sprintf("%d.%d", minNode[0], minNode[1])
 	out, err := exec.Command("node", "--version").Output()
 	if err != nil {
-		t.Fatalf("нужен Node.js 22+ (npx): %v", err)
+		t.Fatalf("нужен Node.js %s+ (npx renovate): %v", want, err)
 	}
-	major, _ := strconv.Atoi(strings.SplitN(strings.TrimPrefix(strings.TrimSpace(string(out)), "v"), ".", 2)[0])
-	if major < 22 {
-		t.Fatalf("нужен Node.js 22+, найден %s", strings.TrimSpace(string(out)))
+	v := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+	parts := strings.SplitN(v, ".", 3)
+	major, _ := strconv.Atoi(parts[0])
+	minor := 0
+	if len(parts) > 1 {
+		minor, _ = strconv.Atoi(parts[1])
+	}
+	if major < minNode[0] || (major == minNode[0] && minor < minNode[1]) {
+		t.Fatalf("нужен Node.js %s+ (npx renovate), найден %s", want, v)
 	}
 }
 
