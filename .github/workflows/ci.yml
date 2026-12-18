@@ -132,3 +132,24 @@ jobs:
     with:
       template-repository: a1exv1/go-platform-ci
       working-directory: tests/go-service
+
+  # Единственная обязательная проверка для защиты ветки: падает, если упала или отменена
+  # любая задача выше. skipped допустим: при эмуляции расписания большинство задач пропускается.
+  # Новую задачу нужно добавить в needs (проверяет scripts/test/workflows_test.sh).
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [lint, scripts, fixtures, fixture-library, fixture-service, fixture-upgrade]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: check results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key)=\(.value.result)"' <<<"$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::задачи не прошли: $bad"
+            exit 1
+          fi

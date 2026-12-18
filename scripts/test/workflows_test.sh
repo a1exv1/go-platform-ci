@@ -74,5 +74,15 @@ EOF
   fi
 done
 
+# Агрегирующая задача ci-ok (единственная обязательная проверка) должна ждать все остальные
+# задачи ci.yml, иначе новую задачу легко забыть.
+ci="$root/.github/workflows/ci.yml"
+missing=$($yq '[.jobs | keys | .[] | select(. != "ci-ok")] - (.jobs.ci-ok.needs // []) | join(" ")' "$ci")
+if [ -z "$missing" ]; then
+  pass "ci.yml: ci-ok ждёт все остальные задачи"
+else
+  fail "ci.yml: задачи не в ci-ok.needs: $missing"
+fi
+
 if [ "$fails" -gt 0 ]; then echo "провалено: $fails"; exit 1; fi
 echo "OK"
