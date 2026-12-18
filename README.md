@@ -1,18 +1,22 @@
 # go-platform-ci
 
-Общие CI-материалы для репозиториев платформы `go-platform-*` на GitHub: переиспользуемые workflows GitHub Actions, Taskfile-модули, эталонная конфигурация golangci-lint и пресеты Renovate. Один репозиторий задаёт то, что должно одинаково обновляться в библиотеках и сервисах.
+Общие CI-материалы для репозиториев платформы `go-platform-*`: CLI `platform-ci`, Taskfile-модули, эталонная конфигурация golangci-lint, пресеты Renovate и переиспользуемые workflows GitHub Actions. Один репозиторий задаёт то, что должно одинаково обновляться в библиотеках и сервисах.
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.1.0`), include Taskfile (`?ref=v0.1.0`) и пресет Renovate (`#v0.1.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Логика платформы (сборка конфига линтера, сверка версий, проверки выпуска) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub только организуют задачи. Сами репозитории платформы хостятся на GitHub, но платформа рассчитана и на проекты в GitLab: CLI понимает окружение и адреса обоих.
 
-Входы и выходы workflow, имена задач Taskfile и имена пресетов — публичный контракт. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.2.0`), include Taskfile (`?ref=v0.2.0`) и пресет Renovate (`#v0.2.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+
+Входы и выходы workflow, имена задач Taskfile и имена пресетов — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
 | Каталог | Что внутри |
 |---|---|
 | `.github/workflows/` | `go-library.yml`, `go-service.yml`, `release.yml`, `platform-upgrade.yml` — для потребителей; `ci.yml`, `release-ci.yml` — для самого репозитория |
 | `taskfiles/` | `go.yml` — общие задачи Go; `service.yml` — задачи сервиса |
-| `golangci/base.yml` | эталонный конфиг golangci-lint, к нему дописывается `.golangci.local.yml` потребителя |
+| `cmd/platform-ci/`, `internal/` | CLI `platform-ci` (Go-модуль в корне репозитория) |
+| `golangci/` | эталон golangci-lint в двух слоях (`hygiene.yml`, `golden-path.yml`), встроенный в CLI (`embed.go`) |
 | `renovate/` | пресеты `default`, `library`, `service`, `template` |
-| `scripts/` | скрипты, которые workflows берут из своей же версии `ci`, и тесты (`scripts/test/`) |
+| `internal/fixtures/` | интеграционные тесты taskfiles на фикстурах и пресетов Renovate |
+| `scripts/test/` | `workflows_test.sh` — статические проверки workflows |
 | `tests/` | фикстуры: библиотека `go-library` и сервис `go-service` |
 
 ## Подключение библиотеки
@@ -37,7 +41,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.1.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.2.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -62,7 +66,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.1.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.2.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -81,20 +85,22 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.1.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.2.0
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
 ```
 
-`?ref=` — только тег. SHA не подходит: Task клонирует ref с `depth=1`, и коммит по SHA не находится (проверено, ADR 0002). Версия в `?ref=` должна совпадать с версией вызова workflow — это проверяет задача `version-check`.
+`?ref=` — только тег. SHA не подходит: Task клонирует ref с `depth=1`, и коммит по SHA не находится (проверено, ADR 0002). Include обязан быть git-адресом с `?ref=`: из него задача `ci-install` берёт версию CLI `platform-ci` и ставит её в `.bin/` (`go install …/cmd/platform-ci@<ref>`). Версия в `?ref=` должна совпадать с версией вызова workflow — это проверяет задача `version-check`.
+
+Для CLI нужен Go 1.26 или новее: он собирается из исходников той же версии `ci`.
 
 ### `.golangci.local.yml`
 
-Локальная часть конфига golangci-lint. Задача `lint-config` сливает её с `golangci/base.yml` той же версии `ci` (словари — вглубь, списки дописываются) и пишет результат в `.golangci.yml`. Сам `.golangci.yml` не редактируется и не коммитится. Если файла нет, используется только эталон.
+Локальная часть конфига golangci-lint. Задача `lint-config` (CLI `platform-ci`) сливает встроенный эталон той же версии `ci` с этим файлом (словари — вглубь, списки дописываются, скаляры перекрываются) и пишет результат в `.golangci.yml`. Сеть не нужна. Сам `.golangci.yml` не редактируется и не коммитится. Если файла нет, используется только эталон.
 
 ```yaml
-# Локальные правила golangci-lint: дописываются к эталону golangci/base.yml.
+# Локальные правила golangci-lint: дописываются к эталону platform-ci.
 # Имена правил depguard — с префиксом local-, чтобы не пересечься с правилами эталона.
 linters:
   settings:
@@ -109,12 +115,38 @@ linters:
               desc: домен не зависит от транспорта
 ```
 
+Эталон состоит из двух слоёв. Правила depguard в нём названы и составляют публичный контракт:
+
+| Правило | Слой | Что запрещает |
+|---|---|---|
+| `hygiene` | гигиена | `github.com/pkg/errors`, `go.uber.org/atomic`, `math/rand` (есть `math/rand/v2`), `go.uber.org/automaxprocs` |
+| `golden-di` | профиль золотого пути | `github.com/google/wire`, `go.uber.org/fx`, `go.uber.org/dig`, `github.com/samber/do` |
+| `golden-config` | профиль | `github.com/spf13/viper` |
+| `golden-grpc` | профиль | `google.golang.org/grpc`, `go.opentelemetry.io/contrib/exporters/autoexport`, gRPC-экспортёры OTLP (`otlptracegrpc`, `otlpmetricgrpc`, `otlploggrpc`) |
+| `golden-logging` | профиль | `go.uber.org/zap`, `github.com/sirupsen/logrus`, `github.com/rs/zerolog` |
+
+Остальное в эталоне (набор линтеров, исключения, форматтеры) — гигиена без выключателя. Проект вне платформы отключает правило значением `null`:
+
+```yaml
+linters:
+  settings:
+    depguard:
+      rules:
+        golden-grpc: null
+```
+
+- `null` допустим только у `linters.settings.depguard.rules.<имя>`, где имя из таблицы; на любом другом ключе или на неизвестном имени `lint-config` падает со списком допустимых имён.
+- Модуль платформы (путь из `go.mod` начинается с `PLATFORM_MODULE_PREFIX`, по умолчанию `github.com/a1exv1/go-platform-`) отключать правила не может.
+- Отключённые правила `lint-config` печатает при каждой сборке: `lint-config: отключены правила профиля: golden-grpc`.
+- Если отключены все правила и локальных нет, depguard выключается целиком: без правил он разрешил бы только стандартную библиотеку.
+- `goimports.local-prefixes`: для модуля платформы — `github.com/a1exv1/go-platform`, для остальных — путь модуля из `go.mod`; задаётся переменной `GOIMPORTS_LOCAL_PREFIX`.
+
 ### `renovate.json`
 
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.1.0"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.2.0"]
 }
 ```
 
@@ -131,7 +163,7 @@ golangci.sarif
 .task/
 ```
 
-`.bin/` — golangci-lint и собранные конфиги, `.golangci.yml` — результат `lint-config`, `coverage.out` и `report.xml` — результат `task test`, `golangci.sarif` — отчёт `lint` в CI, `.task/` — кеш удалённых Taskfile.
+`.bin/` — `platform-ci`, golangci-lint и служебные файлы, `.golangci.yml` — результат `lint-config`, `coverage.out` и `report.xml` — результат `task test`, `golangci.sarif` — отчёт `lint` в CI, `.task/` — кеш удалённых Taskfile.
 
 Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт общий Taskfile.
 
@@ -160,7 +192,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.1.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.2.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -184,7 +216,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.1.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.2.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -200,10 +232,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.1.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.2.0
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.1.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.2.0
     flatten: true
 
 tasks: {}
@@ -225,7 +257,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.1.0
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.2.0
     permissions:
       contents: read
 ```
@@ -240,7 +272,7 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.1.0"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.2.0"]
   }
   ```
 
@@ -252,7 +284,7 @@ jobs:
 - При первом запуске (и после каждого изменения удалённого файла, например при смене `?ref=`) Task спрашивает, доверять ли удалённому Taskfile. Ответ «нет» завершает `task` с кодом 104.
 - Чтобы не отвечать на вопрос, доверие можно дать хосту: `task --trusted-hosts github.com lint`. Так делают workflows `ci`. Флаг `--yes` шире (соглашается на любые вопросы), поэтому в CI не используется.
 - Скачанные Taskfile кешируются в `.task/` в корне репозитория. Без сети: `task --offline lint` берёт их из кеша.
-- Эталон golangci-lint задача `lint-config` скачивает отдельно, через `curl` с `raw.githubusercontent.com` той же версии `ci`. Для `lint` нужна сеть, `--offline` на неё не влияет.
+- Эталон golangci-lint встроен в CLI `platform-ci`. После первой установки (`.bin/platform-ci` и `.bin/golangci-lint`) `task --offline lint` работает без сети, в том числе с `GOPROXY=off`. Первая установка CLI — `go install` с `proxy.golang.org`, около 5–7 секунд (замеры — ADR 0003).
 
 ## Установка `task`
 
@@ -279,6 +311,33 @@ export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock
 
 testcontainers запускает служебный контейнер ryuk, который убирает контейнеры тестов. После прогона он какое-то время остаётся запущенным — это нормально.
 
+## CLI `platform-ci`
+
+Ставится в `.bin/` задачами `ci-install` и `ci-install-service`. Коды выхода: 0 — успех, 1 — найдено расхождение или проблема, 2 — неверные аргументы или входные файлы. Сообщения — с префиксом `<подкоманда>: `. Флаги каждой подкоманды — `platform-ci <подкоманда> -h`.
+
+| Подкоманда | Что делает |
+|---|---|
+| `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` |
+| `version-check` | сверяет версию вызванного адаптера CI с `?ref=` include общих Taskfile |
+| `release-check` | проверка перед выпуском: CHANGELOG, теги, модуль в `proxy.golang.org` по SHA (вне CI — `HEAD` рабочей копии) |
+| `release-notes` | текст раздела версии из CHANGELOG |
+| `platform-upgrade` | версия шаблона в `.platform.yaml` против последней |
+| `env` | окружение CI строками `KEY=value` |
+| `version` | версия `platform-ci` |
+
+`platform-ci env` печатает ключи в постоянном порядке; имена и значения — публичный контракт. Префикс `PLATFORM_CI_` не пересекается с пространствами `CI_*` (GitLab) и `GITHUB_*` (GitHub).
+
+| Ключ | Значение |
+|---|---|
+| `PLATFORM_CI_HOST` | `github` (`GITHUB_ACTIONS=true`), `gitlab` (`GITLAB_CI=true`) или `local` |
+| `PLATFORM_CI_SERVER_URL` | адрес сервера: `GITHUB_SERVER_URL` или `CI_SERVER_URL`; вне CI пусто |
+| `PLATFORM_CI_REPOSITORY` | `owner/repo` (`GITHUB_REPOSITORY`) или путь проекта (`CI_PROJECT_PATH`) |
+| `PLATFORM_CI_BRANCH` | ветка; в PR/MR — исходная ветка (`GITHUB_HEAD_REF`, `CI_MERGE_REQUEST_SOURCE_BRANCH_NAME`); у тега пусто |
+| `PLATFORM_CI_TAG` | имя тега, если запуск по тегу; иначе пусто |
+| `PLATFORM_CI_SHA` | SHA коммита запуска |
+| `PLATFORM_CI_IS_PR` | `true` или `false` (строчными): запуск в PR (`pull_request`, `pull_request_target`) или MR (`CI_MERGE_REQUEST_IID`) |
+| `PLATFORM_CI_BASE_BRANCH` | целевая ветка PR/MR (`GITHUB_BASE_REF`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`); иначе пусто |
+
 ## Задачи Taskfile
 
 ### `taskfiles/go.yml`
@@ -287,7 +346,11 @@ testcontainers запускает служебный контейнер ryuk, к
 |---|---|
 | `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`; `LINT_ARGS` дописываются к команде |
 | `lint-install` | ставит golangci-lint `GOLANGCI_LINT_VERSION` в `./.bin` официальным скриптом `install.sh` из тега той же версии (пропускается, если нужная версия уже стоит) |
-| `lint-config` | собирает `.golangci.yml` из `golangci/base.yml` той же версии `ci` и `.golangci.local.yml` |
+| `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` (`platform-ci lint-config`, без сети) |
+| `ci-install` | ставит `platform-ci` в `./.bin`: при удалённом include — `go install` версии из `?ref=`, при локальном — `go build` из рабочей копии; один раз за запуск `task`, запись атомарная |
+| `version-check` | `platform-ci version-check`: версия вызванного адаптера CI = `?ref=` include общих Taskfile; переменные `WORKFLOW_REF`, `WORKFLOW_SHA` (обязательны), `ALLOWED_REPOS` |
+| `release-check` | `platform-ci release-check`: CHANGELOG, теги и модуль в `proxy.golang.org` по SHA коммита; переменные `VERSION`, `TAGS_FILE` (обязательны), `SHA`, `REPO_URL`, `RELEASE_PROXY_CHECK` |
+| `release-notes` | `platform-ci release-notes`: текст раздела версии из `CHANGELOG.md` в stdout; переменная `VERSION` |
 | `test` | юнит-тесты с `-race` через gotestsum: `report.xml` (JUnit), `coverage.out` и строка `total:` |
 | `test-integration` | интеграционные тесты (`-tags integration`, файлы `*_integration_test.go`) |
 | `cover` | покрытие по функциям (нужен `coverage.out` от `test`) |
@@ -298,16 +361,17 @@ testcontainers запускает служебный контейнер ryuk, к
 | `deps-outdated` | какие зависимости можно обновить (`go list -m -u all`) |
 | `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go`; код всегда 0 |
 
-| Переменная | Значение в v0.1.0 | Назначение |
+| Переменная | Значение в v0.2.0 | Назначение |
 |---|---|---|
 | `GOTESTSUM_VERSION` | `v1.13.0` | версия gotestsum |
 | `GOVULNCHECK_VERSION` | `v1.11.0` | версия govulncheck |
 | `GOLANGCI_LINT_VERSION` | `v2.16.0` | версия golangci-lint |
-| `YQ_VERSION` | `v4.55.1` | версия yq (слияние конфигов) |
 | `LINT_ARGS` | пусто | дополнительные аргументы golangci-lint, например `task lint LINT_ARGS=--fix` |
-| `PLATFORM_TASKFILE` | `{{.TASKFILE}}` | адрес этого Taskfile для поиска эталона; нужен тестам |
+| `PLATFORM_MODULE_PREFIX` | `github.com/a1exv1/go-platform-` | префикс путей модулей платформы: им нельзя отключать правила эталона |
+| `GOIMPORTS_LOCAL_PREFIX` | пусто | `goimports.local-prefixes`; пусто — `github.com/a1exv1/go-platform` для модуля платформы, иначе путь модуля |
+| `RELEASE_PROXY_CHECK` | `true` | `false` — не проверять модуль в `proxy.golang.org` (приватные репозитории) |
 
-Задачи выполняются с `GOTOOLCHAIN=local`. Инструменты запускаются как `go run <пакет>@<версия>`; версии поднимает Renovate в `ci`, потребитель получает их с новой версией `ci`.
+Задачи выполняются с `GOTOOLCHAIN=local`. Инструменты запускаются как `go run <пакет>@<версия>`; версии поднимает Renovate в `ci`, потребитель получает их с новой версией `ci`. Переменные передаются в командной строке: `task lint GOIMPORTS_LOCAL_PREFIX=example.com`.
 
 ### `taskfiles/service.yml`
 
@@ -317,6 +381,8 @@ testcontainers запускает служебный контейнер ryuk, к
 | `proto-lint` | `buf lint` по `buf.yaml` |
 | `proto-breaking` | `buf breaking --against "$BUF_AGAINST"` (по умолчанию `.git#branch=main`) |
 | `image` | образ ko главного пакета; последняя строка stdout — ссылка на образ |
+| `platform-upgrade` | `platform-ci platform-upgrade`: версия шаблона в `.platform.yaml` против `LATEST`; печатает `current=… latest=… upgrade=true\|false` (без `LATEST` — только `current=…`) |
+| `ci-install-service` | то же, что `ci-install` из `go.yml`: одноимённые задачи двух include с `flatten` Task не допускает |
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
@@ -332,6 +398,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `IMAGE_REPO` | `ko.local/<имя пакета>` при `PUSH=false` | репозиторий образа; при `PUSH=true` обязателен |
 | `PUSH` | `false` | `false` — загрузить в локальный Docker, `true` — опубликовать |
 | `KO_ARGS` | пусто | дополнительные аргументы `ko build`, например `--tags=…`, `--image-label=…` |
+| `LATEST`, `PLATFORM_FILE` | пусто, `.platform.yaml` | для `platform-upgrade` |
 
 `image` собирает с `CGO_ENABLED=0` под `linux/amd64` (платформа ko по умолчанию).
 
@@ -347,6 +414,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `go-version` | string | `""` | версия Go для остальных задач; пусто — `1.27.5` (`GO_STABLE`) |
 | `working-directory` | string | `"."` | каталог модуля относительно корня репозитория |
 | `task-version` | string | `"3.55.0"` | версия Task |
+| `trusted-hosts` | string | `github.com` | хосты удалённых Taskfile, которым `task` доверяет без вопроса (`--trusted-hosts`), через запятую |
 | `schedule-only` | boolean | `false` | служебный: вести себя как запуск по расписанию (только `vuln`) |
 | `artifact-prefix` | string | `""` | служебный: префикс имён артефактов |
 
@@ -355,7 +423,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | Задача | Что делает | Права |
 |---|---|---|
 | `setup` | вычисляет версии Go и проверяет входы | нет |
-| `version-check` | версия вызова workflow = `?ref=` общих Taskfile в `Taskfile.yml` | `contents: read` |
+| `version-check` | `task version-check`: версия вызова workflow = `?ref=` общих Taskfile в `Taskfile.yml`; допустимый адрес `ci` — `github.server_url`/`job.workflow_repository` | `contents: read` |
 | `lint` | `task lint`, SARIF в code scanning (кроме PR из форков) | `contents: read`, `security-events: write` |
 | `tidy` | `task tidy-check` | `contents: read` |
 | `generate` | `task generate-check` | `contents: read` |
@@ -375,6 +443,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `go-version` | string | `""` | как в `go-library.yml` |
 | `working-directory` | string | `"."` | как в `go-library.yml` |
 | `task-version` | string | `"3.55.0"` | как в `go-library.yml` |
+| `trusted-hosts` | string | `github.com` | как в `go-library.yml` |
 | `main-package` | string | `""` | главный пакет образа, например `./cmd/app`; пусто — единственный каталог в `./cmd/` |
 | `buildinfo-package` | string | `"github.com/a1exv1/go-platform-core/buildinfo"` | пакет для ldflags `version` и `commit` |
 | `image-name` | string | `""` | имя образа после `ghcr.io/<owner>/`; пусто — имя репозитория |
@@ -406,6 +475,12 @@ testcontainers запускает служебный контейнер ryuk, к
 | `ci-workflow` | string | `ci.yml` | файл workflow CI, чей последний запуск по push в `main` на коммите должен быть успешным |
 | `environment` | string | `release` | окружение задачи `publish` |
 | `dispatch-workflow` | string | `""` | файл workflow (с `on: workflow_dispatch`), который запускается на новом теге, например `ci.yml` у сервиса; пусто — не запускать |
+| `proxy-check` | boolean | `true` | до создания тега `proxy.golang.org` должен отдать модуль по SHA коммита; `false` — для приватных репозиториев |
+| `go-version` | string | `""` | версия Go для `platform-ci`; пусто — директива `go` из `go.mod` |
+| `task-version` | string | `"3.55.0"` | версия Task |
+| `trusted-hosts` | string | `github.com` | хосты удалённых Taskfile, которым `task` доверяет без вопроса (`--trusted-hosts`), через запятую |
+
+Проверки — задачи `release-check` и `release-notes` общего Taskfile, то есть CLI той версии `ci`, что в `?ref=` Taskfile репозитория.
 
 Выходов нет. Задачи: `check` (`contents: read`, `actions: read`) и `publish` (`contents: write`, `actions: write`, в окружении `environment`).
 
@@ -416,7 +491,10 @@ testcontainers запускает служебный контейнер ryuk, к
 | `template-repository` | string | `a1exv1/go-platform-template` | репозиторий шаблона, чей последний релиз сравнивается с `.platform.yaml` |
 | `new-version` | string | `""` | версия генератора (пока не используется) |
 | `token-source` | string | `github-token` | источник токена; в v0.1 — только `github-token` |
-| `working-directory` | string | `.` | каталог сервиса с `.platform.yaml` |
+| `working-directory` | string | `.` | каталог сервиса с `.platform.yaml` и `Taskfile.yml` |
+| `go-version` | string | `""` | версия Go для `platform-ci`; пусто — директива `go` из `go.mod` сервиса |
+| `task-version` | string | `"3.55.0"` | версия Task |
+| `trusted-hosts` | string | `github.com` | хосты удалённых Taskfile, которым `task` доверяет без вопроса (`--trusted-hosts`), через запятую |
 
 Выходов нет. Задача `upgrade` (`contents: read`). Нет `.platform.yaml` или поля `template` — ошибка; у шаблона нет релизов — успешно, «обновления нет».
 
@@ -428,7 +506,7 @@ testcontainers запускает служебный контейнер ryuk, к
 |---|---|---|
 | `default` | основа остальных | `config:recommended`, `:configMigration`, `minimumReleaseAge: 3 days`; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для `?ref=` в include Taskfile `ci` и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidy]` |
 | `library` | библиотеки | `default`, но `go.mod` не обновляется (минимальные версии зависимостей); исключение — PR об уязвимостях |
-| `service` | сервисы | `default`, но модули `github.com/a1exv1/go-platform-*` не обновляются отдельно (приходят с релизом шаблона) |
+| `service` | сервисы | `default`, плюс все модули `github.com/a1exv1/go-platform-*` обновляются в сервисе одной группой `go-platform modules`, одним PR (ADR 0008 шаблона); набор версий проверяет CI сервиса |
 | `template` | шаблон сервисов | `default` без исключений |
 
 Политика Go: патчи — одной группой `go toolchain` (`separateMinorPatch: true`: без него Renovate кладёт патч в минорное обновление, и он выключается вместе с минором); минорные версии Renovate не предлагает (новую версию Go добавляют руками в матрицу N-1 и N); мажорные — только после подтверждения в Dependency Dashboard. Версию Task (`task-version` и `setup-task`) Renovate берёт из релизов `go-task/task` без префикса `v`. Actions закреплены полным SHA с тегом в комментарии, Renovate обновляет SHA и комментарий вместе.
@@ -462,7 +540,10 @@ testcontainers запускает служебный контейнер ryuk, к
 - запуск идёт на `main`, и `main` с тех пор не ушёл вперёд;
 - формат `vX.Y.Z`, тега ещё нет, версия больше наибольшего существующего тега;
 - в CHANGELOG есть непустой раздел с датой запуска (UTC) и ссылки `[X.Y.Z]` и `[Unreleased]`;
+- `proxy.golang.org` отдаёт модуль по SHA проверяемого коммита (`go mod download` с проверкой по `sum.golang.org`): тег модуля, который прокси не примет, потребители скачать не смогут, а заменить тег нельзя. Модуль под `GOPRIVATE`, `GONOPROXY` или `GONOSUMDB` (из окружения или `go env -w`) не проверяется и вовне не запрашивается; приватному репозиторию — вход `proxy-check: false`. Частая причина отказа — в корневом модуле нет Go-кода (ADR 0003);
 - последний запуск `ci.yml` по push в `main` на этом коммите завершён успешно.
+
+Ссылки в CHANGELOG принимаются в формах GitHub (`/compare/`, `/releases/tag/`) и GitLab (`/-/compare/`, `/-/releases/`, `/-/tags/`).
 
 Затем задача `publish` в окружении `release` повторяет проверку тегов и CHANGELOG и вызывает `gh release create vX.Y.Z --target <SHA>` с текстом раздела CHANGELOG. После этого она через API проверяет, что тег `vX.Y.Z` указывает на проверенный коммит; если тег успели создать раньше на другом коммите, Release оказался на чужом теге — шаг падает, нужны ручные действия. Если задан `dispatch-workflow`, она затем запускает этот workflow на теге (`gh workflow run <файл> --ref vX.Y.Z`); у сервиса так публикуется образ `vX.Y.Z`. Если запуск не удался, выпуск уже сделан: шаг падает с командой для ручного запуска.
 
@@ -507,18 +588,23 @@ gh workflow run release-ci.yml --ref main -f version=vX.Y.Z
 
 ## Разработка
 
-Нужны Go (в CI — 1.27.5), Node.js (для `npx renovate-config-validator`), [uv](https://docs.astral.sh/uv/) (для `uvx zizmor`), `task`, `jq`, `curl`, `git` и Docker (см. [Локальный Docker](#локальный-docker)).
+Нужны Go 1.26+ (в CI — 1.27.5), Node.js 22+ (`npx renovate`), [uv](https://docs.astral.sh/uv/) (для `uvx zizmor`), `task`, `git`, `curl` и Docker (см. [Локальный Docker](#локальный-docker)).
+
+Корень репозитория — Go-модуль CLI. Корневой `Taskfile.yml` подключает `taskfiles/go.yml` локальным путём, поэтому общие задачи (`lint`, `test`, `test-integration`, `tidy-check`, `vuln`) работают на самом `ci`, а `platform-ci` собирается из рабочей копии.
 
 ```sh
-task lint            # renovate-config-validator, actionlint, zizmor
-task test            # test-scripts и test-fixtures
-task test-scripts    # тесты скриптов и пресетов Renovate (scripts/test/)
-task test-fixtures   # taskfiles на фикстурах tests/, включая отрицательные случаи
+task check           # всё: lint, lint-ci, tidy-check, test, test-integration, test-workflows
+task test            # юнит-тесты CLI
+task test-integration  # интеграционные тесты (internal/fixtures): taskfiles на фикстурах и Renovate
+task test-fixtures   # только фикстуры
+task test-renovate   # только Renovate: сухой прогон извлечения и статические проверки пресетов
+task lint-ci         # renovate-config-validator, actionlint, zizmor
+task test-workflows  # scripts/test/workflows_test.sh
 ```
 
-- `task lint` в CI и локально — одна и та же команда. zizmor выполняет онлайн-аудиты, только если задан `GH_TOKEN` (в CI задан всегда); локально: `GH_TOKEN=$(gh auth token) task lint`.
-- Фикстуры подключают `taskfiles/` локальным путём (`../../taskfiles/go.yml`), поэтому CI на ветке проверяет Taskfile этого же коммита, а не опубликованный тег. `ci.yml` вызывает workflows фикстур как `./.github/workflows/…` — тоже из этого коммита. `version-check` допускает локальный include только в самом `go-platform-ci`.
-- Отрицательные проверки (`scripts/test/fixtures.sh`): сломанная копия фикстуры во временном git-репозитории должна дать падение — лишний `require` (`tidy-check`), испорченный и новый сгенерированный файл (`generate-check`), запрещённый импорт (`lint`, `arch-lint`), proto без пакета и удалённое поле (`proto-lint`, `proto-breaking`). Расхождение версий для `version-check` проверяет `scripts/test/version-check_test.sh`.
+- `task lint-ci` в CI и локально — одна и та же команда. zizmor выполняет онлайн-аудиты, только если задан `GH_TOKEN` (в CI задан всегда); локально: `GH_TOKEN=$(gh auth token) task lint-ci`.
+- Фикстуры подключают `taskfiles/` локальным путём (`../../taskfiles/go.yml`), поэтому CI на ветке проверяет Taskfile и CLI этого же коммита, а не опубликованный тег. `ci.yml` вызывает workflows как `./.github/workflows/…` — тоже из этого коммита, в том числе `go-library.yml` для корневого модуля. `version-check` допускает локальный include только в самом `go-platform-ci`.
+- Отрицательные проверки (`internal/fixtures`): сломанная копия фикстуры во временном git-репозитории должна дать падение — лишний `require` (`tidy-check`), испорченный и новый сгенерированный файл (`generate-check`), запрещённый импорт (`lint`, `arch-lint`), `null` в модуле платформы (`lint-config`), proto без пакета и удалённое поле (`proto-lint`, `proto-breaking`). Сверку версий `version-check` проверяют юнит-тесты `internal/versioncheck`.
 - `scripts/test/workflows_test.sh` проверяет workflows: ключи `with:` есть среди входов вызываемого workflow, reusable workflows не вызывают соседей через `./` (только `$/`), в `concurrency` нет `github.job`, все задачи `ci.yml` перечислены в `needs` у `ci-ok`.
 - Новая задача в `ci.yml` добавляется в `needs` задачи `ci-ok` — это единственная обязательная проверка `main`.
 

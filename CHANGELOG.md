@@ -4,6 +4,43 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
+Логика скриптов и эталон линтера переехали в CLI `platform-ci` на Go; общий слой больше не привязан к GitHub. Решения и замеры — в ADR 0003.
+
+### Изменено (ломающее)
+
+- Правило depguard эталона `platform` разделено: `hygiene` (гигиена) и правила профиля золотого пути `golden-di`, `golden-config`, `golden-grpc`, `golden-logging`. Имена правил — публичный контракт; тексты `desc` — «не нужно и не поставляется», а не «запрещено».
+- Эталон golangci-lint встроен в CLI в двух слоях (`golangci/hygiene.yml`, `golangci/golden-path.yml`); `golangci/base.yml` удалён. `lint-config` больше не скачивает эталон и работает без сети.
+- Include общего Taskfile обязан быть git-адресом с `?ref=vX.Y.Z`: из него задача `ci-install` берёт версию CLI.
+- `goimports.local-prefixes` по умолчанию: для модуля платформы — `github.com/a1exv1/go-platform` (как раньше), для остальных — путь модуля из `go.mod`.
+- Пресет `service`: модули `github.com/a1exv1/go-platform-*` больше не выключены, а обновляются одной группой `go-platform modules` (ADR 0008 шаблона).
+- В `release.yml` новый шаг до создания тега: `proxy.golang.org` должен отдать модуль по SHA коммита. Приватному репозиторию — вход `proxy-check: false`.
+- Для задач с CLI нужен Go 1.26 или новее.
+
+### Добавлено
+
+- CLI `platform-ci` (`cmd/platform-ci`): подкоманды `lint-config`, `version-check`, `release-check`, `release-notes`, `platform-upgrade`, `env`, `version`. Ставится задачами `ci-install` (`go.yml`) и `ci-install-service` (`service.yml`) в `.bin/`: удалённо — `go install` версии из `?ref=`, локально — сборка из рабочей копии.
+- `null` в `.golangci.local.yml` отключает правило эталона (`linters.settings.depguard.rules.<имя>: null`) для проектов вне платформы; модуль платформы правила отключать не может; отключённые правила печатаются при каждой сборке.
+- Переменные Taskfile `PLATFORM_MODULE_PREFIX`, `GOIMPORTS_LOCAL_PREFIX`, `RELEASE_PROXY_CHECK`; задачи `version-check`, `release-check`, `release-notes` (`go.yml`) и `platform-upgrade` (`service.yml`).
+- `version-check` понимает адреса include на любом хосте (https, ssh, `git@`) и список допустимых адресов репозитория `ci`; `release-check` принимает ссылки CHANGELOG в формах GitHub и GitLab; `env` нормализует окружение GitHub Actions и GitLab CI в ключи `PLATFORM_CI_*` (таблица — в README).
+- Вход `trusted-hosts` во всех reusable workflow; во `release.yml` и `platform-upgrade.yml` — ещё `go-version` и `task-version`.
+- CI корневого модуля через `go-library.yml`; проверки фикстур и Renovate — интеграционные тесты на Go (`internal/fixtures`).
+
+### Удалено
+
+- `scripts/version-check.sh`, `release-check.sh`, `release-notes.sh`, `platform-upgrade.sh`, `golangci-base-url.sh` и их тесты; workflows больше не делают второй checkout `go-platform-ci`.
+- Переменные Taskfile `YQ_VERSION` и `PLATFORM_TASKFILE`; yq для слияния конфигов не нужен.
+- Копии документов шаблона в `docs/platform/`: источник — репозиторий `go-platform-template`.
+
+### Что сделать руками
+
+- Поднять версию `ci` до `v0.2.0` во всех трёх местах одним PR (вызов workflow, `?ref=` в `Taskfile.yml`, тег пресета; группа Renovate `go-platform-ci` так и делает): адаптер `v0.2.0` вызывает задачу `version-check`, которой нет в Taskfile `v0.1.0`.
+- В `.golangci.local.yml` заменить ссылки на правило `platform` (если были) на `hygiene` или `golden-*`; вместо копирования эталона ради отключения правила — `null`.
+- Include Taskfile — только git-адрес с `?ref=vX.Y.Z` (не `raw.githubusercontent.com` и не локальный путь).
+- `.bin/` уже в `.gitignore` (там теперь и `platform-ci`); убедиться, что в CI доступен Go 1.26+.
+- Приватный репозиторий: в вызове `release.yml` передать `proxy-check: false` (локально `task release-check` пропускает модули под `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, в том числе заданные через `go env -w`).
+
 ## [0.1.0] - 2026-12-18
 
 Первый выпуск. Подключение и таблицы входов — в README, решения — в ADR 0002.
@@ -28,5 +65,6 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/a1exv1/go-platform-ci/releases/tag/v0.1.0
