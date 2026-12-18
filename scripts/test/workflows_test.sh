@@ -8,6 +8,14 @@ fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 
+# yq той же версии, что в taskfiles/go.yml (нужен Go); YQ переопределяет команду.
+yq_version=$(sed -n 's/^[[:space:]]*YQ_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/taskfiles/go.yml")
+if [ -z "$yq_version" ]; then
+  echo "FAIL: YQ_VERSION в taskfiles/go.yml не найден"
+  exit 1
+fi
+yq=${YQ:-"go run github.com/mikefarah/yq/v4@$yq_version"}
+
 for f in "$root"/.github/workflows/*.yml; do
   name=${f#"$root"/}
   # github.job в jobs.<id>.concurrency пуст (контекст доступен только в шагах):
@@ -35,6 +43,34 @@ for f in "$root"/.github/workflows/*.yml; do
     else
       fail "$name: в reusable workflow uses: ./ (используйте \$/): $bad"
     fi
+  fi
+  # Ключи with: у вызовов соседних workflow ($/ или ./) должны быть входами вызываемого
+  # (on.workflow_call.inputs): actionlint вызовы через $/ не проверяет.
+  calls=$($yq '.jobs | to_entries | .[]
+    | select((.value.uses // "") | test("^(\$|\.)/\.github/workflows/"))
+    | .key as $j | .value.uses as $u
+    | (.value.with // {} | keys | .[]) as $k
+    | $j + " " + $u + " " + $k' "$f")
+  [ -n "$calls" ] || continue
+  bad=""
+  while read -r job uses key; do
+    target="$root/${uses#*/}"
+    if [ ! -f "$target" ]; then
+      bad="$bad задача $job: нет файла ${uses#*/};"
+      continue
+    fi
+    inputs=" $($yq '.on.workflow_call.inputs // {} | keys | join(" ")' "$target" </dev/null) "
+    case "$inputs" in
+    *" $key "*) ;;
+    *) bad="$bad задача $job: входа $key нет в ${uses#*/};" ;;
+    esac
+  done <<EOF
+$calls
+EOF
+  if [ -z "$bad" ]; then
+    pass "$name: входы with: вызовов соседних workflow объявлены"
+  else
+    fail "$name: неизвестные входы:$bad"
   fi
 done
 
