@@ -3,8 +3,8 @@ version: "3"
 # Задачи самого репозитория ci. Общие задачи Go (lint, test, test-integration, tidy-check, vuln…)
 # подключены из taskfiles/go.yml по локальному пути: корень — такой же модуль платформы, как потребители,
 # а platform-ci собирается из рабочей копии.
-# Интеграционные тесты (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/
-# и пресеты Renovate: нужны Docker, Node.js 22+ (npx) и сеть.
+# Интеграционные тесты (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/:
+# нужны Docker и сеть. Тесты пресетов Renovate — тег renovate: нужны Node.js 24.10+ (npx) и сеть.
 
 includes:
   go:
@@ -34,9 +34,9 @@ tasks:
       - go test -tags integration -count=1 -run 'TestFixture' ./internal/fixtures/
 
   test-renovate:
-    desc: Сухой прогон Renovate на пресетах (интеграционный тест; нужны Node.js 22+ и сеть)
+    desc: Сухой прогон Renovate и статические проверки пресетов (тег renovate; нужны Node.js 24.10+ и сеть)
     cmds:
-      - go test -tags integration -count=1 -run 'TestRenovate' ./internal/fixtures/
+      - go test -tags renovate -count=1 -run 'TestRenovate' ./internal/fixtures/
 
   test-workflows:
     desc: Статические проверки .github/workflows, которых нет в actionlint и zizmor
@@ -46,11 +46,12 @@ tasks:
       - scripts/test/workflows_test.sh
 
   check:
-    desc: Всё сразу — линтеры, юнит- и интеграционные тесты, проверки workflows
+    desc: Всё сразу — линтеры, юнит- и интеграционные тесты, тесты Renovate, проверки workflows
     cmds:
       - task: lint
       - task: lint-ci
       - task: tidy-check
       - task: test
       - task: test-integration
+      - task: test-renovate
       - task: test-workflows

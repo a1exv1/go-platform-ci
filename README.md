@@ -588,16 +588,16 @@ gh workflow run release-ci.yml --ref main -f version=vX.Y.Z
 
 ## Разработка
 
-Нужны Go 1.26+ (в CI — 1.27.5), Node.js 22+ (`npx renovate`), [uv](https://docs.astral.sh/uv/) (для `uvx zizmor`), `task`, `git`, `curl` и Docker (см. [Локальный Docker](#локальный-docker)).
+Нужны Go 1.26+ (в CI — 1.27.5), Node.js 24.10+ (`npx renovate`), [uv](https://docs.astral.sh/uv/) (для `uvx zizmor`), `task`, `git`, `curl` и Docker (см. [Локальный Docker](#локальный-docker)).
 
 Корень репозитория — Go-модуль CLI. Корневой `Taskfile.yml` подключает `taskfiles/go.yml` локальным путём, поэтому общие задачи (`lint`, `test`, `test-integration`, `tidy-check`, `vuln`) работают на самом `ci`, а `platform-ci` собирается из рабочей копии.
 
 ```sh
-task check           # всё: lint, lint-ci, tidy-check, test, test-integration, test-workflows
+task check           # всё: lint, lint-ci, tidy-check, test, test-integration, test-renovate, test-workflows
 task test            # юнит-тесты CLI
-task test-integration  # интеграционные тесты (internal/fixtures): taskfiles на фикстурах и Renovate
-task test-fixtures   # только фикстуры
-task test-renovate   # только Renovate: сухой прогон извлечения и статические проверки пресетов
+task test-integration  # интеграционные тесты (internal/fixtures, тег integration): taskfiles на фикстурах
+task test-fixtures   # то же, только тесты фикстур
+task test-renovate   # тег renovate: сухой прогон извлечения и статические проверки пресетов
 task lint-ci         # renovate-config-validator, actionlint, zizmor
 task test-workflows  # scripts/test/workflows_test.sh
 ```
