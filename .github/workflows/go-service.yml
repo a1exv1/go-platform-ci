@@ -207,7 +207,15 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           WORKDIR: ${{ inputs.working-directory }}
         run: |
-          set -eu
+          set -euo pipefail
+          # Первые .proto в PR: buf не с чем сравнивать (в базовой ветке модуль пуст).
+          # ls-tree запускается в каталоге модуля: путь . — этот каталог в базовой ветке.
+          # Без grep -q: при pipefail ранний выход grep обрывал бы ls-tree (SIGPIPE).
+          files=$(git ls-tree -r --name-only "origin/$BASE_REF" -- .)
+          if [ -z "$(printf '%s\n' "$files" | grep '\.proto$' || true)" ]; then
+            echo "::notice title=proto-breaking::в базовой ветке $BASE_REF нет .proto в $WORKDIR — проверка совместимости пропущена"
+            exit 0
+          fi
           # buf клонирует .git корня репозитория; модуль в подкаталоге задаёт subdir.
           against="$(git rev-parse --show-cdup).git#branch=origin/$BASE_REF"
           if [ "$WORKDIR" != . ]; then
