@@ -53,6 +53,9 @@ expect "нет файла" 2 "$tmp/missing.yaml" v0.2.0 "не найден"
 yaml 'module: example.com/x'
 expect "нет поля template" 2 "$PY" v0.2.0 "нет верхнеуровневого поля template"
 
+yaml 'template:foo'
+expect "template:foo без пробела не поле" 2 "$PY" v0.2.0 "нет верхнеуровневого поля template"
+
 yaml '  template: v0.1.0'
 expect "вложенное поле не считается" 2 "$PY" v0.2.0 "нет верхнеуровневого поля template"
 
@@ -63,7 +66,14 @@ yaml 'template: v0.1.0'
 expect "неверная последняя версия" 2 "$PY" v0.2 "не вида vX.Y.Z"
 expect "предрелиз не принимается" 2 "$PY" v0.2.0-rc1 "не вида vX.Y.Z"
 
-if "$script" "$PY" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+yaml 'template: v0.1.0'
+out=$("$script" "$PY" 2>&1) && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "current=v0.1.0" ]; then pass "режим проверки одного файла"; else fail "режим проверки одного файла ($rc: $out)"; fi
+yaml 'module: x'
+out=$("$script" "$PY" 2>&1) && rc=0 || rc=$?
+if [ "$rc" -eq 2 ]; then pass "режим проверки: нет поля -> 2"; else fail "режим проверки: нет поля ($rc)"; fi
+
+if "$script" "$PY" a b >/dev/null 2>&1; then rc=0; else rc=$?; fi
 if [ "$rc" -eq 2 ]; then pass "неверное число аргументов"; else fail "неверное число аргументов (код $rc)"; fi
 
 if [ "$fails" -gt 0 ]; then echo "провалено: $fails"; exit 1; fi

@@ -78,6 +78,8 @@ jobs:
           # Скрипт берётся по абсолютному пути: рабочий каталог шага меняется ниже.
           script="$GITHUB_WORKSPACE/.platform-ci/scripts/platform-upgrade.sh"
           cd "$WORKDIR"
+          # Сначала .platform.yaml: без него ошибка, даже если релизов шаблона нет.
+          bash "$script" .platform.yaml
           # Ошибка API не должна выглядеть как «релизов нет»: «release not found» — единственное исключение.
           if ! out=$(gh release view --repo "$TEMPLATE_REPO" --json tagName --jq .tagName 2>&1); then
             if printf '%s' "$out" | grep -qi 'release not found'; then
