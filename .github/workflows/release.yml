@@ -15,9 +15,14 @@ name: release
 #       uses: a1exv1/go-platform-ci/.github/workflows/release.yml@vX.Y.Z
 #       permissions:
 #         contents: write # тег и Release (получает только задача publish)
-#         actions: read # результат CI на коммите
+#         actions: write # результат CI на коммите (read) и запуск CI по тегу (write, только publish)
 #       with:
 #         version: ${{ inputs.version }}
+#         dispatch-workflow: ci.yml # сервис: CI по тегу публикует образ vX.Y.Z
+#
+# Тег создаётся токеном GITHUB_TOKEN, а события от него новых запусков не создают (кроме
+# workflow_dispatch и repository_dispatch). Поэтому CI по тегу запускается явно: вход
+# dispatch-workflow — файл workflow с on: workflow_dispatch, он запускается на теге.
 #
 # Задача publish идёт в окружении inputs.environment (release): в настройках репозитория у него
 # правило развёртывания «только ветка main». Несуществующее окружение GitHub создаёт без правил.
@@ -40,6 +45,10 @@ on:
         description: Окружение задачи publish (в репозитории — с правилом «только ветка main»)
         type: string
         default: release
+      dispatch-workflow:
+        description: Файл workflow, запускаемый (workflow_dispatch) на новом теге, например ci.yml (пусто — не запускать)
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -140,6 +149,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write # gh workflow run на теге (dispatch-workflow)
     # Окружение ограничивает выпуск веткой main (правило окружения в настройках репозитория).
     environment: ${{ inputs.environment }}
     # Выпуски одного репозитория идут по очереди и не отменяют друг друга.
@@ -177,3 +187,19 @@ jobs:
           # Тег создаётся вместе с Release на проверенном коммите.
           gh release create "$VERSION" --target "$SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           echo "### Выпущен $VERSION ($SHA)" >>"$GITHUB_STEP_SUMMARY"
+      - name: Запуск workflow на теге
+        if: inputs.dispatch-workflow != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DISPATCH_WORKFLOW: ${{ inputs.dispatch-workflow }}
+        run: |
+          set -euo pipefail
+          # push тега от GITHUB_TOKEN запусков не создаёт, workflow_dispatch — создаёт.
+          if ! gh workflow run "$DISPATCH_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$VERSION"; then
+            echo "::error title=release::$VERSION выпущен, но запустить $DISPATCH_WORKFLOW на теге не удалось; запустите вручную: gh workflow run $DISPATCH_WORKFLOW --ref $VERSION"
+            exit 1
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/$DISPATCH_WORKFLOW"
+          echo "::notice title=release::$DISPATCH_WORKFLOW запущен на $VERSION: $url"
+          echo "Запущен $DISPATCH_WORKFLOW на $VERSION: $url" >>"$GITHUB_STEP_SUMMARY"

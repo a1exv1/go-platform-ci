@@ -18,7 +18,9 @@ jobs:
     uses: ./.github/workflows/release.yml
     permissions:
       contents: write
-      actions: read
+      # read — результат CI на коммите; write нужен вложенной задаче publish (запуск по тегу,
+      # вход dispatch-workflow). ci не передаёт его: образа у репозитория нет.
+      actions: write
     with:
       version: ${{ inputs.version }}
       ci-workflow: ci.yml

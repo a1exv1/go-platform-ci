@@ -41,7 +41,7 @@ on:
         type: string
         default: ""
       publish:
-        description: Публиковать образ при push в main и тегах v* (в остальных случаях образ только собирается)
+        description: Публиковать образ при push или workflow_dispatch по main и тегам v* (в остальных случаях образ только собирается)
         type: boolean
         default: true
       schedule-only:
@@ -106,8 +106,10 @@ jobs:
           REPO_NAME: ${{ github.event.repository.name }}
           OWNER: ${{ github.repository_owner }}
           HEAD_REF: ${{ github.head_ref }}
-          # Публикация — только push в main или в тег v*; PR (в том числе из форков) образ только собирают.
-          PUBLISH: ${{ inputs.publish && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+          # Публикация — только push или workflow_dispatch по main или тегу v*; PR (в том числе из
+          # форков) образ только собирают. workflow_dispatch по тегу запускает release.yml
+          # (вход dispatch-workflow): сам тег от GITHUB_TOKEN новых запусков не создаёт.
+          PUBLISH: ${{ inputs.publish && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
         run: |
           set -eu
           re='^[0-9]+(\.[0-9x]+)*([a-z]+[0-9]*)?$'
@@ -266,7 +268,7 @@ jobs:
             IMAGE_REPO="$IMAGE_REPO" KO_ARGS="$ko_args" | tee "$RUNNER_TEMP/image.out"
           echo "### image: собран $(tail -n 1 "$RUNNER_TEMP/image.out"), не опубликован" >>"$GITHUB_STEP_SUMMARY"
 
-  # Публикация в ghcr.io: только push в main или тег v* при publish: true. Отдельная задача,
+  # Публикация в ghcr.io: только push/workflow_dispatch по main или тегу v* при publish: true. Отдельная задача,
   # чтобы packages: write получала только она (права задачи статичны и не зависят от условий).
   # Ждёт все проверки: красный коммит не публикуется. В if нет функции статуса, поэтому
   # GitHub добавляет success() — задача выполнится, только если все needs успешны.

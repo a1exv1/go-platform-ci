@@ -65,10 +65,12 @@ jobs:
     uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.1.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
-      actions: read # результат CI на коммите
+      actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
     with:
       version: ${{ inputs.version }}
 ```
+
+`actions: write` вызывающая задача выдаёт всегда, даже без `dispatch-workflow`: задача `publish` запрашивает это право статически, а права во вложенном вызове можно только сузить.
 
 Как выпускать и какие настройки нужны репозиторию — в разделе [Выпуск](#выпуск).
 
@@ -148,6 +150,7 @@ on:
     branches: [main]
   schedule:
     - cron: "17 4 * * *" # ежедневно только vuln
+  workflow_dispatch: # обязателен: release.yml запускает CI на теге выпуска
 
 permissions: {}
 
@@ -170,9 +173,25 @@ jobs:
   #   ... образ: ${{ needs.ci.outputs.image }}, версия: ${{ needs.ci.outputs.version }}
 ```
 
-`packages: write` вызывающая задача выдаёт всегда: права во вложенном вызове можно только сузить, иначе вызов не стартует. Внутри `go-service.yml` это право получает только задача `image-publish`, и только при публикации (push в `main` или в тег `v*`). PR, в том числе из форков, образ только собирают.
+`packages: write` вызывающая задача выдаёт всегда: права во вложенном вызове можно только сузить, иначе вызов не стартует. Внутри `go-service.yml` это право получает только задача `image-publish`, и только при публикации (push или `workflow_dispatch` по `main` или тегу `v*`). PR, в том числе из форков, образ только собирают.
 
-В примере нет `push: tags`: тег выпуска создаёт `release.yml` токеном `GITHUB_TOKEN`, а события от этого токена новых запусков workflow не создают (ограничение GitHub). Поэтому в v0.1 образ публикуется на push в `main` с версией `main-<короткий SHA>`, а образа с тегом `vX.Y.Z` нет (ADR 0002, «Не сделано»).
+На push в `main` публикуется образ с версией `main-<короткий SHA>`. Образ `vX.Y.Z` публикует запуск CI на теге выпуска. `push: tags` для этого не годится: тег создаёт `release.yml` токеном `GITHUB_TOKEN`, а события от этого токена новых запусков не создают, кроме `workflow_dispatch` и `repository_dispatch` (документация GitHub, «Triggering a workflow from a workflow»). Поэтому `release.yml` сервиса вызывается с `dispatch-workflow: ci.yml` и сам запускает `ci.yml` на новом теге; CI проходит все проверки и публикует `ghcr.io/<owner>/<repo>:vX.Y.Z`.
+
+### `.github/workflows/release.yml`
+
+Как у библиотеки, плюс вход `dispatch-workflow`:
+
+```yaml
+jobs:
+  release:
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.1.0
+    permissions:
+      contents: write # тег и GitHub Release (получает только задача publish)
+      actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
+    with:
+      version: ${{ inputs.version }}
+      dispatch-workflow: ci.yml # CI на теге публикует образ vX.Y.Z
+```
 
 ### `Taskfile.yml`
 
@@ -215,7 +234,7 @@ jobs:
 
 ### Остальное
 
-- `.golangci.local.yml`, `.gitignore`, `release.yml`, `LICENSE` — как у библиотеки.
+- `.golangci.local.yml`, `.gitignore`, `LICENSE` — как у библиотеки.
 - `renovate.json`:
 
   ```json
@@ -359,7 +378,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `main-package` | string | `""` | главный пакет образа, например `./cmd/app`; пусто — единственный каталог в `./cmd/` |
 | `buildinfo-package` | string | `"github.com/a1exv1/go-platform-core/buildinfo"` | пакет для ldflags `version` и `commit` |
 | `image-name` | string | `""` | имя образа после `ghcr.io/<owner>/`; пусто — имя репозитория |
-| `publish` | boolean | `true` | публиковать образ при push в `main` и в теги `v*` |
+| `publish` | boolean | `true` | публиковать образ при push или `workflow_dispatch` по `main` и тегам `v*` |
 | `schedule-only` | boolean | `false` | служебный, как в `go-library.yml` |
 | `artifact-prefix` | string | `""` | служебный, как в `go-library.yml` |
 
@@ -386,8 +405,9 @@ testcontainers запускает служебный контейнер ryuk, к
 | `version` | string | обязателен | версия выпуска `vX.Y.Z` |
 | `ci-workflow` | string | `ci.yml` | файл workflow CI, чей последний запуск по push в `main` на коммите должен быть успешным |
 | `environment` | string | `release` | окружение задачи `publish` |
+| `dispatch-workflow` | string | `""` | файл workflow (с `on: workflow_dispatch`), который запускается на новом теге, например `ci.yml` у сервиса; пусто — не запускать |
 
-Выходов нет. Задачи: `check` (`contents: read`, `actions: read`) и `publish` (`contents: write`, в окружении `environment`).
+Выходов нет. Задачи: `check` (`contents: read`, `actions: read`) и `publish` (`contents: write`, `actions: write`, в окружении `environment`).
 
 ### `platform-upgrade.yml`
 
@@ -442,7 +462,7 @@ testcontainers запускает служебный контейнер ryuk, к
 - в CHANGELOG есть непустой раздел с датой запуска (UTC) и ссылки `[X.Y.Z]` и `[Unreleased]`;
 - последний запуск `ci.yml` по push в `main` на этом коммите завершён успешно.
 
-Затем задача `publish` в окружении `release` повторяет проверку тегов и CHANGELOG и вызывает `gh release create vX.Y.Z --target <SHA>` с текстом раздела CHANGELOG.
+Затем задача `publish` в окружении `release` повторяет проверку тегов и CHANGELOG и вызывает `gh release create vX.Y.Z --target <SHA>` с текстом раздела CHANGELOG. Если задан `dispatch-workflow`, она затем запускает этот workflow на теге (`gh workflow run <файл> --ref vX.Y.Z`); у сервиса так публикуется образ `vX.Y.Z`. Если запуск не удался, выпуск уже сделан: шаг падает с командой для ручного запуска.
 
 Если дата в разделе не совпала с датой запуска (выпуск перенесли на другой день), дату правят PR в `main` и запускают выпуск заново.
 
