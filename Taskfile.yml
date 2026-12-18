@@ -1,6 +1,6 @@
 version: "3"
 
-# Задачи самого репозитория ci. Наполняются в следующих задачах плана.
+# Задачи самого репозитория ci: линтеры workflows и пресетов, тесты скриптов и фикстур.
 
 vars:
   ACTIONLINT_VERSION: "v1.7.12" # renovate: datasource=go depName=github.com/rhysd/actionlint
