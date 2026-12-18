@@ -1,0 +1,62 @@
+version: "2"
+
+# ---------------------------------------------------------------------------
+# Эталон go-platform-ci, слой «гигиена»: набор линтеров, исключения, форматтеры
+# и правило depguard hygiene. Подходит любому Go-проекту.
+# Потребитель не копирует файл: platform-ci lint-config встраивает его в CLI
+# и собирает .golangci.yml = hygiene.yml + golden-path.yml + .golangci.local.yml.
+# Локальные правила depguard называются с префиксом local-.
+# ---------------------------------------------------------------------------
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - depguard
+    - errorlint
+    - gocritic
+    - gosec
+    - noctx
+    - revive
+    - sloglint
+    - wrapcheck
+  settings:
+    sloglint:
+      kv-only: false
+      attr-only: false
+      no-global: ""
+      context: scope
+    wrapcheck:
+      ignore-sig-regexps:
+        - \.Errorf\(
+        - errors\.New\(
+        - errors\.Join\(
+        - \.Wrap\(
+    depguard:
+      rules:
+        hygiene:
+          files:
+            - $all
+          deny:
+            - pkg: github.com/pkg/errors
+              desc: не нужно — хватает errors и fmt из стандартной библиотеки
+            - pkg: go.uber.org/atomic
+              desc: не нужно — хватает sync/atomic
+            - pkg: math/rand$
+              desc: не нужно — есть math/rand/v2
+            - pkg: go.uber.org/automaxprocs
+              desc: не нужно — с Go 1.25 рантайм сам учитывает лимиты CPU контейнера
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - wrapcheck
+          - noctx
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
