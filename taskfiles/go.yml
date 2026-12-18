@@ -1,7 +1,7 @@
 version: "3"
 
 # Общие задачи Go для библиотек и сервисов платформы.
-# Подключение: includes: { go: { taskfile: <url>@vX.Y.Z, flatten: true } }.
+# Подключение: includes: { go: { taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=vX.Y.Z, flatten: true } }.
 # Инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
 
 env:

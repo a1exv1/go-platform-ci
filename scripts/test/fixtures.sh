@@ -55,11 +55,33 @@ check "tidy-check на чистой копии" ok task -d "$good" tidy-check
 check "generate-check на чистой копии" ok task -d "$good" generate-check
 
 hi=$(task -d "$good" has-integration 2>/dev/null) || hi="<ошибка>"
-if [ "$hi" = "false" ]; then pass "has-integration печатает false"; else fail "has-integration: '$hi'"; fi
+if [ "$hi" = "true" ]; then pass "has-integration печатает true на фикстуре"; else fail "has-integration: '$hi'"; fi
 
-touch "$good/greet/x_integration_test.go"
-hi=$(task -d "$good" has-integration 2>/dev/null) || hi="<ошибка>"
-if [ "$hi" = "true" ]; then pass "has-integration печатает true"; else fail "has-integration: '$hi'"; fi
+# --- копия без *_integration_test.go: has-integration печатает false ---
+make_copy
+find "$COPY" -name '*_integration_test.go' -delete
+hi=$(task -d "$COPY" has-integration 2>/dev/null) || hi="<ошибка>"
+if [ "$hi" = "false" ]; then pass "has-integration печатает false без интеграционных тестов"; else fail "has-integration: '$hi'"; fi
+
+# --- test не запускает интеграционный тест (его имени нет в report.xml) ---
+if ! grep -q 'TestHello' "$fixture/report.xml"; then
+  fail "report.xml не содержит обычных тестов, проверка бессмысленна"
+elif grep -q 'TestIntegrationBusyboxRuns' "$fixture/report.xml"; then
+  fail "test запустил интеграционный тест"
+else
+  pass "test не запускает интеграционный тест"
+fi
+
+# --- test-integration: нужен локальный Docker (при нестандартном сокете задайте DOCKER_HOST) ---
+# Тест существует только под тегом integration, поэтому код 0 означает, что он выполнен.
+listed=$(cd "$fixture" && GOTOOLCHAIN=local go test -tags integration -list 'Integration' ./... 2>&1) || listed=""
+out=$(task -d "$fixture" test-integration 2>&1) && rc=0 || rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$listed" | grep -q 'TestIntegrationBusyboxRuns'; then
+  pass "test-integration: код 0, интеграционный тест выполнен"
+else
+  fail "test-integration (код $rc)"
+  printf '%s\n' "$out" | tail -n 20
+fi
 
 # --- отрицательный случай: лишний require ---
 make_copy
