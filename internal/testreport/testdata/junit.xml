@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="5" failures="1" errors="0" time="0.1">
+	<testsuite tests="3" failures="1" time="0.1" name="example.com/m/a" timestamp="2026-12-18T00:00:00Z">
+		<testcase classname="example.com/m/a" name="TestA" time="0.0"></testcase>
+		<testcase classname="example.com/m/a" name="TestB" time="0.0"><failure message="Failed" type="">boom</failure></testcase>
+		<testcase classname="example.com/m/a" name="TestC" time="0.0"><skipped message="skip"></skipped></testcase>
+	</testsuite>
+	<testsuite tests="2" failures="0" time="0.1" name="example.com/m/b" timestamp="2026-12-18T00:00:00Z">
+		<testcase classname="example.com/m/b" name="TestD" time="0.0"></testcase>
+		<testcase classname="example.com/m/b" name="TestE" time="0.0"></testcase>
+	</testsuite>
+</testsuites>

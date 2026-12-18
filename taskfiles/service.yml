@@ -55,14 +55,19 @@ tasks:
 
   platform-upgrade:
     desc: >-
-      Версия шаблона в .platform.yaml против последней: строка current=… latest=… upgrade=true|false.
-      Переменные: LATEST (пусто — только проверить файл), PLATFORM_FILE (по умолчанию .platform.yaml)
+      Версия шаблона в .platform.yaml против наибольшего тега vX.Y.Z шаблона (git ls-remote): строка
+      current=… latest=… upgrade=true|false, .ci-out/platform-upgrade.env и summary/platform-upgrade.md.
+      Переменные: TEMPLATE_URL (git-адрес шаблона), LATEST (версия без обращения к git), PLATFORM_FILE
     deps: [ci-install-service]
     silent: true
     vars:
       PLATFORM_FILE: '{{default ".platform.yaml" .PLATFORM_FILE}}'
+      TEMPLATE_URL: '{{default "https://github.com/a1exv1/go-platform-template.git" .TEMPLATE_URL}}'
     cmds:
-      - .bin/platform-ci platform-upgrade --file {{shellQuote .PLATFORM_FILE}} {{if .LATEST}}--latest {{shellQuote .LATEST}}{{end}}
+      - >-
+        .bin/platform-ci platform-upgrade --file {{shellQuote .PLATFORM_FILE}} --template-url {{shellQuote .TEMPLATE_URL}}
+        {{if .LATEST}}--latest {{shellQuote .LATEST}}{{end}}
+        --env .ci-out/platform-upgrade.env --summary .ci-out/summary/platform-upgrade.md
 
   arch-lint:
     desc: Архитектурные правила из .go-arch-lint.yml (go-arch-lint check)
@@ -75,92 +80,30 @@ tasks:
       - go run github.com/bufbuild/buf/cmd/buf@{{.BUF_VERSION}} lint
 
   proto-breaking:
-    desc: buf breaking против BUF_AGAINST (по умолчанию ветка main локального git)
-    vars:
-      BUF_AGAINST: '{{default ".git#branch=main" .BUF_AGAINST}}'
+    desc: >-
+      buf breaking (platform-ci proto-breaking): в PR/MR — против целевой ветки (origin/<ветка>, нужна история),
+      вне CI — против локальной ветки BASE (main); BUF_AGAINST перекрывает всё. Нет .proto в базе или CI не в PR/MR —
+      пропуск с .ci-out/summary/proto-breaking.md
+    deps: [ci-install-service]
     cmds:
-      - go run github.com/bufbuild/buf/cmd/buf@{{.BUF_VERSION}} breaking --against {{shellQuote .BUF_AGAINST}}
+      - >-
+        .bin/platform-ci proto-breaking --buf-version {{.BUF_VERSION}} --base {{shellQuote (default "main" .BASE)}}
+        {{if .BUF_AGAINST}}--against {{shellQuote .BUF_AGAINST}}{{end}}
 
   image:
     desc: >-
-      Образ ko главного пакета; последняя строка stdout — ссылка на образ.
-      Переменные: MAIN_PACKAGE, BUILDINFO_PACKAGE, VERSION, COMMIT, IMAGE_REPO, PUSH (true/false), KO_ARGS
-    silent: true
+      Образ ko главного пакета (platform-ci image): .ci-out/image.env (PLATFORM_CI_IMAGE, PLATFORM_CI_IMAGE_TAG,
+      PLATFORM_CI_BUILD_VERSION, PLATFORM_CI_PUSHED) и summary/image.md; последняя строка stdout ko — ссылка на образ.
+      Переменные: MAIN_PACKAGE, BUILDINFO_PACKAGE, VERSION, COMMIT, IMAGE_REPO, IMAGE_NAME, PUSH (true/false), KO_ARGS
+    deps: [ci-install-service]
     vars:
       BUILDINFO_PACKAGE: '{{default "github.com/a1exv1/go-platform-core/buildinfo" .BUILDINFO_PACKAGE}}'
       PUSH: '{{default "false" .PUSH}}'
-    env:
-      CGO_ENABLED: "0"
-      KO_CONFIG_PATH: .bin/ko.yaml
     cmds:
-      - |
-        set -eu
-        main={{shellQuote (default "" .MAIN_PACKAGE)}}
-        if [ -z "$main" ]; then
-          # По умолчанию — единственный каталог в ./cmd/.
-          n=0
-          for d in cmd/*/; do
-            [ -d "$d" ] || continue
-            n=$((n + 1))
-            main="./${d%/}"
-          done
-          if [ "$n" -ne 1 ]; then
-            echo "image: в ./cmd/ каталогов: $n, а нужен ровно один; задайте главный пакет: task image MAIN_PACKAGE=./cmd/<имя>" >&2
-            exit 1
-          fi
-        fi
-        # Без завершающего / (./cmd/app/ -> ./cmd/app); main попадает в ko.yaml в одинарных кавычках.
-        while [ "$main" != "${main%/}" ]; do main=${main%/}; done
-        case "$main" in
-        "" | *"'"* | *"
-        "*)
-          echo "image: недопустимый MAIN_PACKAGE (пустой, с ' или переводом строки)" >&2
-          exit 1
-          ;;
-        esac
-        push={{shellQuote .PUSH}}
-        repo={{shellQuote (default "" .IMAGE_REPO)}}
-        case "$push" in
-        false)
-          # Загрузка в локальный Docker. Для репозитория ko.local/... ko включает её сам
-          # (а на --local вместе с ko.local печатает предупреждение), для прочих нужен --local.
-          [ -n "$repo" ] || repo="ko.local/${main##*/}"
-          case "$repo" in
-          ko.local | ko.local/*) set -- ;;
-          *) set -- --local ;;
-          esac
-          ;;
-        true)
-          if [ -z "$repo" ]; then
-            echo "image: при PUSH=true задайте IMAGE_REPO, например <реестр>/<владелец>/<образ>" >&2
-            exit 1
-          fi
-          set --
-          ;;
-        *)
-          echo "image: PUSH должен быть true или false, получено '$push'" >&2
-          exit 1
-          ;;
-        esac
-        version={{shellQuote (default "" .VERSION)}}
-        [ -n "$version" ] || version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
-        commit={{shellQuote (default "" .COMMIT)}}
-        [ -n "$commit" ] || commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
-        # Значения ldflags ko подставляет сам из окружения ({{"{{"}}.Env.…{{"}}"}}), в ko.yaml их нет.
-        export VERSION="$version" COMMIT="$commit" BUILDINFO_PACKAGE={{shellQuote .BUILDINFO_PACKAGE}}
-        mkdir -p .bin
-        {
-          printf '%s\n' '# Сгенерировано task image. Не редактировать.' \
-            'defaultBaseImage: {{.KO_BASE_IMAGE}}' \
-            'builds:' \
-            '  - id: main'
-          printf "    main: '%s'\n" "$main"
-          cat <<'EOF'
-            ldflags:
-              - -s
-              - -w
-              - '-X {{"{{"}}.Env.BUILDINFO_PACKAGE{{"}}"}}.version={{"{{"}}.Env.VERSION{{"}}"}}'
-              - '-X {{"{{"}}.Env.BUILDINFO_PACKAGE{{"}}"}}.commit={{"{{"}}.Env.COMMIT{{"}}"}}'
-        EOF
-        } >"$KO_CONFIG_PATH"
-        KO_DOCKER_REPO=$repo go run github.com/google/ko@{{.KO_VERSION}} build --bare "$@" {{.KO_ARGS}} "$main"
+      - >-
+        .bin/platform-ci image --ko-version {{.KO_VERSION}} --base-image {{shellQuote .KO_BASE_IMAGE}}
+        --buildinfo-package {{shellQuote .BUILDINFO_PACKAGE}} --push={{shellQuote .PUSH}}
+        {{if .MAIN_PACKAGE}}--main {{shellQuote .MAIN_PACKAGE}}{{end}}
+        {{if .VERSION}}--version {{shellQuote .VERSION}}{{end}} {{if .COMMIT}}--commit {{shellQuote .COMMIT}}{{end}}
+        {{if .IMAGE_REPO}}--repo {{shellQuote .IMAGE_REPO}}{{end}} {{if .IMAGE_NAME}}--name {{shellQuote .IMAGE_NAME}}{{end}}
+        {{if .KO_ARGS}}--ko-args {{shellQuote .KO_ARGS}}{{end}}

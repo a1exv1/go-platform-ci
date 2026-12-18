@@ -27,10 +27,14 @@ type Command struct {
 func commands() []Command {
 	return []Command{
 		{Name: "env", Summary: "окружение CI строками KEY=value", Run: runEnv},
+		{Name: "image", Summary: "собрать образ ko и записать .ci-out/image.env", Run: runImage},
 		{Name: "lint-config", Summary: "собрать .golangci.yml из встроенного эталона и .golangci.local.yml", Run: runLintConfig},
 		{Name: "platform-upgrade", Summary: "версия шаблона в .platform.yaml против последней", Run: runPlatformUpgrade},
+		{Name: "proto-breaking", Summary: "buf breaking против целевой ветки PR/MR или локальной ветки", Run: runProtoBreaking},
 		{Name: "release-check", Summary: "проверка перед выпуском: CHANGELOG, теги, модуль в proxy.golang.org", Run: runReleaseCheck},
+		{Name: "release-publish", Summary: "создать тег и релиз после повторной проверки (--dry-run — без изменений)", Run: runReleasePublish},
 		{Name: "release-notes", Summary: "текст раздела версии из CHANGELOG", Run: runReleaseNotes},
+		{Name: "test-report", Summary: "сводка Markdown и Cobertura по итогам тестов", Run: runTestReport},
 		{Name: "version-check", Summary: "версия адаптера = ?ref= в include общих Taskfile", Run: runVersionCheck},
 		{Name: "version", Summary: "версия platform-ci", Run: runVersion},
 	}

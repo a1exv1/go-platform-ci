@@ -58,37 +58,82 @@ func TestFixtureLibrary(t *testing.T) {
 	root := repoRoot(t)
 	fixture := filepath.Join(root, "tests", "go-library")
 	t.Cleanup(func() {
-		for _, f := range []string{"report.xml", "coverage.out", ".golangci.yml"} {
-			_ = os.Remove(filepath.Join(fixture, f))
-		}
+		_ = os.RemoveAll(filepath.Join(fixture, ".ci-out"))
+		_ = os.Remove(filepath.Join(fixture, ".golangci.yml"))
 	})
+	out := func(name string) string { return filepath.Join(fixture, ".ci-out", name) }
 
-	t.Run("test: код 0, report.xml, coverage.out, total", func(t *testing.T) {
-		out, err := task(t, fixture, "test")
-		expect(t, true, out, err)
-		if !fileExists(filepath.Join(fixture, "report.xml")) || !fileExists(filepath.Join(fixture, "coverage.out")) ||
-			!regexp.MustCompile(`total:\s+\(statements\)\s+[0-9.]+%`).MatchString(out) {
-			t.Fatalf("нет report.xml, coverage.out или строки total:\n%s", tail(out, 20))
+	t.Run("test: код 0, .ci-out (junit, coverage, Cobertura от корня репозитория, сводка), total", func(t *testing.T) {
+		// Устаревший отчёт прошлого запуска задача удаляет перед запуском.
+		if err := os.MkdirAll(filepath.Join(fixture, ".ci-out", "summary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, out("junit.xml"), "stale")
+		o, err := task(t, fixture, "test")
+		expect(t, true, o, err)
+		for _, f := range []string{"junit.xml", "coverage.out", "coverage.xml", "summary/test.md"} {
+			if !fileExists(out(f)) {
+				t.Fatalf("нет .ci-out/%s:\n%s", f, tail(o, 20))
+			}
+		}
+		if !regexp.MustCompile(`total:\s+\(statements\)\s+[0-9.]+%`).MatchString(o) {
+			t.Fatalf("нет строки total:\n%s", tail(o, 20))
+		}
+		if !strings.Contains(readFile(t, out("coverage.xml")), `filename="tests/go-library/greet/greet.go"`) {
+			t.Fatal("пути Cobertura не от корня репозитория")
+		}
+		if s := readFile(t, out("summary/test.md")); !strings.Contains(s, ": success") || !strings.Contains(s, "Покрытие: ") {
+			t.Fatalf("сводка:\n%s", s)
 		}
 	})
 
 	t.Run("test не запускает интеграционный тест", func(t *testing.T) {
-		report := readFile(t, filepath.Join(fixture, "report.xml"))
+		report := readFile(t, out("junit.xml"))
 		if !strings.Contains(report, "TestHello") {
-			t.Fatal("report.xml не содержит обычных тестов, проверка бессмысленна")
+			t.Fatal("junit.xml не содержит обычных тестов, проверка бессмысленна")
 		}
 		if strings.Contains(report, "TestIntegrationBusyboxRuns") {
 			t.Fatal("test запустил интеграционный тест")
 		}
 	})
 
+	t.Run("test падает на упавшем тесте, сводка и отчёты записаны", func(t *testing.T) {
+		c := makeCopy(t, "go-library")
+		writeFile(t, filepath.Join(c, "greet", "fail_test.go"), "package greet\n\nimport \"testing\"\n\nfunc TestFails(t *testing.T) { t.Fatal(\"boom\") }\n")
+		o, err := task(t, c, "test")
+		expect(t, false, o, err)
+		s := readFile(t, filepath.Join(c, ".ci-out", "summary", "test.md"))
+		if !strings.Contains(s, "failure") || !strings.Contains(s, "упало: 1") {
+			t.Fatalf("сводка:\n%s", s)
+		}
+		if !fileExists(filepath.Join(c, ".ci-out", "coverage.xml")) {
+			t.Fatal("нет coverage.xml при упавших тестах")
+		}
+	})
+
+	t.Run("test: пакет не собирается — сводка без JUnit-счётчиков, код ≠ 0", func(t *testing.T) {
+		c := makeCopy(t, "go-library")
+		writeFile(t, filepath.Join(c, "greet", "broken.go"), "package greet\n\nfunc broken( {\n")
+		o, err := task(t, c, "test")
+		expect(t, false, o, err)
+		if s := readFile(t, filepath.Join(c, ".ci-out", "summary", "test.md")); !strings.Contains(s, "failure") {
+			t.Fatalf("сводка:\n%s", s)
+		}
+	})
+
 	t.Run("test-integration: код 0, интеграционный тест выполнен", func(t *testing.T) {
 		// Тест существует только под тегом integration, поэтому код 0 означает, что он выполнен.
 		listed, _ := run(t, fixture, nil, "go", "test", "-tags", "integration", "-list", "Integration", "./...")
-		out, err := task(t, fixture, "test-integration")
-		expect(t, true, out, err)
+		o, err := task(t, fixture, "test-integration")
+		expect(t, true, o, err)
 		if !strings.Contains(listed, "TestIntegrationBusyboxRuns") {
 			t.Fatalf("интеграционный тест не найден:\n%s", listed)
+		}
+		if !strings.Contains(readFile(t, out("junit-integration.xml")), "TestIntegrationBusyboxRuns") {
+			t.Fatal("в junit-integration.xml нет интеграционного теста")
+		}
+		if !strings.Contains(readFile(t, out("summary/test-integration.md")), ": success") {
+			t.Fatal("сводка test-integration")
 		}
 	})
 
@@ -106,6 +151,9 @@ func TestFixtureLibrary(t *testing.T) {
 		if err != nil || strings.TrimSpace(out) != "true" {
 			t.Fatalf("err=%v, вывод %q", err, out)
 		}
+		if env := readFile(t, filepath.Join(good, ".ci-out", "integration.env")); env != "PLATFORM_CI_HAS_INTEGRATION=true\n" {
+			t.Fatalf("integration.env: %q", env)
+		}
 	})
 	t.Run("has-integration печатает false без интеграционных тестов", func(t *testing.T) {
 		c := makeCopy(t, "go-library")
@@ -118,6 +166,15 @@ func TestFixtureLibrary(t *testing.T) {
 		out, err := task(t, c, "has-integration")
 		if err != nil || strings.TrimSpace(out) != "false" {
 			t.Fatalf("err=%v, вывод %q", err, out)
+		}
+		if env := readFile(t, filepath.Join(c, ".ci-out", "integration.env")); env != "PLATFORM_CI_HAS_INTEGRATION=false\n" {
+			t.Fatalf("integration.env: %q", env)
+		}
+		// test-integration без тестов: код 0 и сводка «пропущено», go не нужен.
+		out, err = run(t, c, []string{"PATH=" + filepath.Dir(lookPath(t, "task")) + ":/usr/bin:/bin"}, "task", "-d", c, "test-integration")
+		expect(t, true, out, err)
+		if !strings.Contains(readFile(t, filepath.Join(c, ".ci-out", "summary", "test-integration.md")), "пропущено") {
+			t.Fatal("нет сводки «пропущено»")
 		}
 	})
 	t.Run("tidy-check падает на лишнем require", func(t *testing.T) {
@@ -144,9 +201,14 @@ func TestFixtureLibrary(t *testing.T) {
 		expect(t, false, out, err)
 	})
 
-	t.Run("lint на фикстуре: код 0", func(t *testing.T) {
-		out, err := task(t, fixture, "lint")
-		expect(t, true, out, err)
+	t.Run("lint на фикстуре: код 0, SARIF и Code Climate в .ci-out", func(t *testing.T) {
+		o, err := task(t, fixture, "lint")
+		expect(t, true, o, err)
+		for _, f := range []string{"lint.sarif", "lint.codeclimate.json"} {
+			if !fileExists(out(f)) {
+				t.Fatalf("нет .ci-out/%s", f)
+			}
+		}
 	})
 	t.Run(".golangci.yml: заголовок platform-ci, правила hygiene, golden-* и из .golangci.local.yml", func(t *testing.T) {
 		cfg := readFile(t, filepath.Join(fixture, ".golangci.yml"))
@@ -168,8 +230,36 @@ func TestFixtureLibrary(t *testing.T) {
 			"package greet\n\nimport \"net/http\"\n\n// StatusOK — код успешного ответа.\nconst StatusOK = http.StatusOK\n")
 		out, err := task(t, c, "lint")
 		expect(t, false, out, err)
+		if !strings.Contains(readFile(t, filepath.Join(c, ".ci-out", "lint.sarif")), `"uri":"greet/status.go"`) &&
+			!strings.Contains(readFile(t, filepath.Join(c, ".ci-out", "lint.sarif")), `"uri": "greet/status.go"`) {
+			t.Fatal("в lint.sarif нет находки по greet/status.go")
+		}
+		if !strings.Contains(readFile(t, filepath.Join(c, ".ci-out", "lint.codeclimate.json")), "greet/status.go") {
+			t.Fatal("в lint.codeclimate.json нет находки по greet/status.go")
+		}
 		if !strings.Contains(out, "depguard") {
 			t.Fatalf("depguard в выводе не найден:\n%s", tail(out, 20))
+		}
+	})
+	t.Run("модуль в подкаталоге репозитория: пути lint и Cobertura от корня", func(t *testing.T) {
+		c := nestedCopy(t, "go-library", "sub/lib")
+		writeFile(t, filepath.Join(c, "greet", "status.go"),
+			"package greet\n\nimport \"net/http\"\n\n// StatusOK — код успешного ответа.\nconst StatusOK = http.StatusOK\n")
+		o, err := task(t, c, "lint")
+		expect(t, false, o, err)
+		if s := readFile(t, filepath.Join(c, ".ci-out", "lint.sarif")); !strings.Contains(s, "sub/lib/greet/status.go") {
+			t.Fatalf("SARIF без префикса sub/lib/:\n%s", tail(s, 30))
+		}
+		if s := readFile(t, filepath.Join(c, ".ci-out", "lint.codeclimate.json")); !strings.Contains(s, `"sub/lib/greet/status.go"`) {
+			t.Fatalf("Code Climate без префикса:\n%s", s)
+		}
+		if err := os.Remove(filepath.Join(c, "greet", "status.go")); err != nil {
+			t.Fatal(err)
+		}
+		o, err = task(t, c, "test")
+		expect(t, true, o, err)
+		if !strings.Contains(readFile(t, filepath.Join(c, ".ci-out", "coverage.xml")), `filename="sub/lib/greet/greet.go"`) {
+			t.Fatal("Cobertura без префикса sub/lib/")
 		}
 	})
 	t.Run("без .golangci.local.yml: только правила эталона", func(t *testing.T) {
@@ -206,7 +296,8 @@ func TestFixtureService(t *testing.T) {
 	root := repoRoot(t)
 	service := filepath.Join(root, "tests", "go-service")
 	t.Cleanup(func() {
-		for _, f := range []string{"report.xml", "coverage.out", ".golangci.yml"} {
+		_ = os.RemoveAll(filepath.Join(service, ".ci-out"))
+		for _, f := range []string{".golangci.yml"} {
 			_ = os.Remove(filepath.Join(service, f))
 		}
 	})
@@ -218,10 +309,17 @@ func TestFixtureService(t *testing.T) {
 	}
 	t.Run("service: lint, arch-lint и platform-upgrade параллельно", func(t *testing.T) {
 		c := makeCopy(t, "go-service")
-		out, err := task(t, c, "--parallel", "lint", "arch-lint", "platform-upgrade")
+		// Шаблон — сам go-platform-ci: у него есть теги vX.Y.Z (у шаблона на GitHub репозитория ещё нет).
+		out, err := task(t, c, "--parallel", "lint", "arch-lint", "platform-upgrade", "TEMPLATE_URL=https://github.com/a1exv1/go-platform-ci.git")
 		expect(t, true, out, err)
-		if !strings.Contains(out, "current=") {
-			t.Fatalf("platform-upgrade не напечатал current=:\n%s", tail(out, 20))
+		if !strings.Contains(out, "current=v0.1.0 latest=v") {
+			t.Fatalf("platform-upgrade не напечатал current=… latest=…:\n%s", tail(out, 20))
+		}
+		if env := readFile(t, filepath.Join(c, ".ci-out", "platform-upgrade.env")); !strings.Contains(env, "PLATFORM_CI_TEMPLATE_UPGRADE=true\n") {
+			t.Fatalf("platform-upgrade.env: %q", env)
+		}
+		if !fileExists(filepath.Join(c, ".ci-out", "summary", "platform-upgrade.md")) {
+			t.Fatal("нет summary/platform-upgrade.md")
 		}
 		if v, err := run(t, c, nil, ".bin/platform-ci", "version"); err != nil {
 			t.Fatalf(".bin/platform-ci повреждён: %v\n%s", err, v)
@@ -288,11 +386,23 @@ func TestFixtureService(t *testing.T) {
 		}, vars...)
 		out, err := run(t, c, nil, "task", args...)
 		expect(t, true, out, err)
+		env := readFile(t, filepath.Join(c, ".ci-out", "image.env"))
+		m := regexp.MustCompile(`(?m)^PLATFORM_CI_IMAGE=(.+)$`).FindStringSubmatch(env)
+		if m == nil || !strings.Contains(env, "PLATFORM_CI_PUSHED=false\n") || !strings.Contains(env, "PLATFORM_CI_BUILD_VERSION=v9.9.9\n") {
+			t.Fatalf("image.env:\n%s", env)
+		}
+		img := m[1]
 		lines := strings.Split(strings.TrimSpace(out), "\n")
-		img := strings.TrimSpace(lines[len(lines)-1])
-		// ko добавляет и тег latest — его тоже убираем.
+		if last := strings.TrimSpace(lines[len(lines)-1]); last != img {
+			t.Fatalf("последняя строка stdout %q, а PLATFORM_CI_IMAGE %q", last, img)
+		}
+		if !fileExists(filepath.Join(c, ".ci-out", "summary", "image.md")) {
+			t.Fatal("нет summary/image.md")
+		}
+		// ko добавляет теги latest и версии — их тоже убираем.
 		t.Cleanup(func() {
-			_, _ = run(t, c, nil, "docker", "rmi", "-f", img, img[:strings.LastIndex(img, ":")]+":latest")
+			repo := img[:strings.LastIndex(img, ":")]
+			_, _ = run(t, c, nil, "docker", "rmi", "-f", img, repo+":latest", repo+":v9.9.9")
 		})
 		// Только stdout: на arm64 Docker пишет в stderr предупреждение о платформе linux/amd64.
 		b, err := exec.Command("docker", "run", "--rm", img).Output()

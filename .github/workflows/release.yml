@@ -70,15 +70,11 @@ on:
 
 permissions: {}
 
-# Проверки выпуска — задачи release-check и release-notes общего Taskfile (CLI platform-ci версии из ?ref=).
+# Проверки и выпуск — задачи release-check и release-publish общего Taskfile (CLI platform-ci версии
+# из ?ref=): ветка, теги (git ls-remote), CI на коммите и Release — через API хостинга.
 env:
   TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
   GOTOOLCHAIN: local
-
-# bash -eo pipefail: ошибка gh api в конвейере роняет шаг, а не даёт пустой список тегов.
-defaults:
-  run:
-    shell: bash
 
 jobs:
   check:
@@ -88,27 +84,6 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Запуск по main, main не ушёл вперёд
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          REF: ${{ github.ref }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if [ "$REF" != refs/heads/main ]; then
-            echo "::error title=release::выпуск запускается только на ветке main, а запущен на $REF"
-            exit 1
-          fi
-          # Свежее состояние main из API: после запуска в main мог прийти новый коммит.
-          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) || {
-            echo "::error title=release::не удалось получить SHA main через API"
-            exit 1
-          }
-          if [ "$main" != "$SHA" ]; then
-            echo "::error title=release::main ушёл вперёд: запуск на $SHA, а main сейчас $main; запустите выпуск заново"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -120,54 +95,15 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
-      - name: CHANGELOG, теги и модуль в proxy.golang.org
+      # Запуск на main, main на сервере не ушла вперёд, CHANGELOG, теги, последний запуск ci-workflow
+      # по push в main на коммите успешен, модуль виден в proxy.golang.org. Дата выпуска — UTC.
+      - name: task release-check
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
-          PROXY_CHECK: ${{ inputs.proxy-check }}
-        run: |
-          set -euo pipefail
-          # Теги из API, а не из клона: так видны и теги, созданные после запуска.
-          refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref') || {
-            echo "::error title=release::не удалось получить теги через API"
-            exit 1
-          }
-          printf '%s\n' "$refs" | sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
-          # Дата выпуска — UTC; SHA и адрес репозитория platform-ci берёт из окружения GitHub.
-          task --trusted-hosts "$TRUSTED_HOSTS" release-check VERSION="$VERSION" TAGS_FILE="$RUNNER_TEMP/tags.txt" \
-            RELEASE_PROXY_CHECK="$PROXY_CHECK"
-      - name: CI на коммите зелёный
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
           CI_WORKFLOW: ${{ inputs.ci-workflow }}
-        run: |
-          set -euo pipefail
-          # Запуски новее — раньше; самый новый запуск по push в main должен завершиться успешно.
-          runs=$(gh run list --workflow "$CI_WORKFLOW" --commit "$SHA" --event push --branch main \
-            --json conclusion,status,event,databaseId --limit 1) || {
-            echo "::error title=release::не удалось получить запуски $CI_WORKFLOW через API"
-            exit 1
-          }
-          last=$(printf '%s' "$runs" | jq -c '.[0] // empty')
-          if [ -z "$last" ]; then
-            echo "::error title=release::нет запуска $CI_WORKFLOW по push в main на $SHA; дождитесь CI и запустите выпуск заново"
-            exit 1
-          fi
-          status=$(printf '%s' "$last" | jq -r .status)
-          conclusion=$(printf '%s' "$last" | jq -r .conclusion)
-          id=$(printf '%s' "$last" | jq -r .databaseId)
-          if [ "$status" != completed ]; then
-            echo "::error title=release::последний запуск $CI_WORKFLOW на $SHA (run $id) ещё не завершён ($status); дождитесь CI и запустите выпуск заново"
-            exit 1
-          fi
-          if [ "$conclusion" != success ]; then
-            echo "::error title=release::последний запуск $CI_WORKFLOW на $SHA (run $id) завершился: $conclusion"
-            exit 1
-          fi
-          echo "CI: запуск $id на $SHA успешен"
+          PROXY_CHECK: ${{ inputs.proxy-check }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" release-check VERSION="$VERSION" BRANCH=main CI_WORKFLOW="$CI_WORKFLOW" RELEASE_PROXY_CHECK="$PROXY_CHECK"
 
   publish:
     name: publish
@@ -194,60 +130,29 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
-      - name: Тег и GitHub Release
+      # Повторная проверка тегов и CHANGELOG под concurrency (параллельный выпуск мог создать тег),
+      # Release с тегом на проверенном коммите и контроль, что тег указывает на него.
+      - name: task release-publish
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          # Повторная проверка тегов под concurrency: пока шла задача check, параллельный
-          # выпуск мог создать этот или больший тег. gh release create с уже существующим
-          # тегом не падает, а вешает Release на старый тег, поэтому проверка обязательна.
-          refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref') || {
-            echo "::error title=release::не удалось получить теги через API"
-            exit 1
-          }
-          printf '%s\n' "$refs" | sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
-          # Прокси проверен в задаче check на том же коммите.
-          task --trusted-hosts "$TRUSTED_HOSTS" release-check VERSION="$VERSION" TAGS_FILE="$RUNNER_TEMP/tags.txt" \
-            RELEASE_PROXY_CHECK=false
-          task --trusted-hosts "$TRUSTED_HOSTS" release-notes VERSION="$VERSION" >"$RUNNER_TEMP/notes.md"
-          # Тег создаётся вместе с Release на проверенном коммите.
-          gh release create "$VERSION" --target "$SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-          # Контроль: тег указывает на проверенный коммит. Если тег появился между проверкой
-          # и созданием Release (вручную или чужим процессом), Release висит на чужом коммите.
-          # Аннотированный тег разыменовывается до коммита.
-          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$VERSION" --jq '.object.type + " " + .object.sha') || {
-            echo "::error title=release::Release $VERSION создан, но тег не удалось прочитать через API; проверьте вручную, что $VERSION указывает на $SHA"
-            exit 1
-          }
-          tag_sha=${ref#* }
-          if [ "${ref%% *}" = tag ]; then
-            tag_sha=$(gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq .object.sha) || {
-              echo "::error title=release::не удалось разыменовать аннотированный тег $VERSION; проверьте вручную, что он указывает на $SHA"
-              exit 1
-            }
-          fi
-          if [ "$tag_sha" != "$SHA" ]; then
-            echo "::error title=release::тег $VERSION указывает на $tag_sha, а не на проверенный $SHA: Release $VERSION создан на чужом теге. Нужны ручные действия: удалите Release (тег, уже попавший в proxy.golang.org, не переиспользуйте) и выпустите следующую версию"
-            exit 1
-          fi
-          echo "### Выпущен $VERSION ($SHA)" >>"$GITHUB_STEP_SUMMARY"
+        run: task --trusted-hosts "$TRUSTED_HOSTS" release-publish VERSION="$VERSION"
+      - name: Сводка в задачу
+        if: ${{ !cancelled() && hashFiles('.ci-out/summary/release.md') != '' }}
+        run: cat .ci-out/summary/release.md >>"$GITHUB_STEP_SUMMARY"
+      # push тега от GITHUB_TOKEN запусков не создаёт, workflow_dispatch — создаёт. Операция только
+      # GitHub (на GitLab пайплайн тега запускается сам), поэтому — gh, а не platform-ci.
       - name: Запуск workflow на теге
+        id: dispatch
         if: inputs.dispatch-workflow != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           DISPATCH_WORKFLOW: ${{ inputs.dispatch-workflow }}
-        run: |
-          set -euo pipefail
-          # push тега от GITHUB_TOKEN запусков не создаёт, workflow_dispatch — создаёт.
-          if ! gh workflow run "$DISPATCH_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$VERSION"; then
-            echo "::error title=release::$VERSION выпущен, но запустить $DISPATCH_WORKFLOW на теге не удалось; запустите вручную: gh workflow run $DISPATCH_WORKFLOW --ref $VERSION"
-            exit 1
-          fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/$DISPATCH_WORKFLOW"
-          echo "::notice title=release::$DISPATCH_WORKFLOW запущен на $VERSION: $url"
-          echo "Запущен $DISPATCH_WORKFLOW на $VERSION: $url" >>"$GITHUB_STEP_SUMMARY"
+        run: gh workflow run "$DISPATCH_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$VERSION"
+      - name: Подсказка, если запуск на теге не удался
+        if: failure() && steps.dispatch.outcome == 'failure'
+        env:
+          VERSION: ${{ inputs.version }}
+          DISPATCH_WORKFLOW: ${{ inputs.dispatch-workflow }}
+        run: echo "::error title=release::$VERSION выпущен, но запустить $DISPATCH_WORKFLOW на теге не удалось. Запустите вручную — gh workflow run $DISPATCH_WORKFLOW --ref $VERSION"

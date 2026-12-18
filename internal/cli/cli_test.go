@@ -46,7 +46,7 @@ func TestVersion(t *testing.T) {
 func TestEnvCommand(t *testing.T) {
 	code, stdout, _ := run(t, map[string]string{"GITLAB_CI": "true", "CI_COMMIT_TAG": "v1.0.0"}, "env")
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
-	if code != 0 || len(lines) != 8 || lines[0] != "PLATFORM_CI_HOST=gitlab" || lines[4] != "PLATFORM_CI_TAG=v1.0.0" {
+	if code != 0 || len(lines) != 9 || lines[0] != "PLATFORM_CI_HOST=gitlab" || lines[4] != "PLATFORM_CI_TAG=v1.0.0" {
 		t.Fatalf("код %d, вывод %q", code, stdout)
 	}
 }

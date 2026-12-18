@@ -4,6 +4,45 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
+Логика CI ушла из YAML в задачи и CLI: задачи пишут отчёты и значения в каталог `.ci-out/` (единый контракт для любого CI), операции хостинга — в CLI, workflows GitHub стали тонкими. Решения — в ADR 0004.
+
+### Изменено (ломающее)
+
+- Отчёты задач — в `.ci-out/` модуля, а не в корне: `report.xml` → `.ci-out/junit.xml`, `coverage.out` → `.ci-out/coverage.out`, `golangci.sarif` → `.ci-out/lint.sarif`. Таблица файлов и ключей — в README («Контракт `.ci-out/`»).
+- `lint` пишет SARIF и Code Climate за один запуск; пути в отчётах (и в Cobertura) — от корня репозитория.
+- `release-check`: `TAGS_FILE` больше не обязателен — теги читаются `git ls-remote`; новые переменные `BRANCH` и `CI_WORKFLOW` (ветка не ушла вперёд, запуск CI на коммите).
+- `platform-upgrade` (задача и подкоманда) сравнивает с наибольшим тегом `vX.Y.Z` шаблона по git-адресу `TEMPLATE_URL` (`--template-url`), а не с последним релизом; без `--latest` CLI обращается к git (режим «только прочитать» — `--check`).
+- `proto-breaking` сам выбирает базу: в PR/MR — `origin/<целевая ветка>` (с `subdir` модуля), вне CI — локальная ветка `BASE` (`main`); вне PR/MR в CI — пропуск. `BUF_AGAINST` по умолчанию пуст и перекрывает выбор.
+- `image`: версия, коммит, репозиторий, тег и метки OCI вычисляет CLI (`platform-ci image`); `KO_ARGS` больше не нужен для тегов и меток. Новая переменная `IMAGE_NAME`; в CI репозиторий по умолчанию — `ghcr.io/<owner>/<repo>` (GitHub) или `$CI_REGISTRY_IMAGE` (GitLab).
+- `go-service.yml`: задачи `setup` больше нет (версия Go — выражением входа, версия сборки и образ — из `task image`); выход `version` заполнен и без публикации.
+- `platform-upgrade.yml`: вход `template-repository` заменён на `template-url` (git-адрес); вход `token-source` удалён.
+- Имена артефактов `go-library.yml`: `<prefix>junit-go<версия>` → `<prefix>test-go<версия>` (весь `.ci-out/`), новый `<prefix>test-integration`.
+
+### Добавлено
+
+- Подкоманды `platform-ci`: `test-report` (сводка и Cobertura), `release-publish` (тег и релиз через API хостинга, `--dry-run`), `image`, `proto-breaking`.
+- Задачи `release-publish` (`go.yml`); переменные `TEST_TITLE`, `BRANCH`, `CI_WORKFLOW`, `DRY_RUN`, `IMAGE_NAME`, `BASE`, `TEMPLATE_URL`.
+- `.ci-out/integration.env`, `image.env`, `platform-upgrade.env` с ключами `PLATFORM_CI_*`; сводки Markdown `.ci-out/summary/<задача>.md`; `coverage.xml` (Cobertura).
+- `platform-ci env`: ключ `PLATFORM_CI_REGISTRY_IMAGE`. Ошибки подкоманд на GitHub печатаются ещё и аннотацией `::error`.
+- Выходы `platform-upgrade.yml`: `current`, `latest`, `upgrade`.
+- Тест тонкости адаптера и проверки workflows на Go (`internal/workflows`, `task test-workflows`).
+
+### Удалено
+
+- `scripts/test/workflows_test.sh`; переменная корневого Taskfile `YQ_VERSION`.
+- Логика оболочки в workflows: разбор digest, вычисление версии и имени образа, выбор базы `proto-breaking`, вызовы `gh api`/`jq` в `release.yml` и `platform-upgrade.yml`.
+
+### Что сделать руками
+
+- Поднять версию `ci` до `v0.3.0` во всех трёх местах одним PR (группа Renovate `go-platform-ci`).
+- `.gitignore`: добавить `.ci-out/`; строки `coverage.out`, `report.xml`, `golangci.sarif` можно убрать.
+- Свои шаги или скрипты, читавшие `report.xml`, `coverage.out` или `golangci.sarif` в корне модуля, перевести на `.ci-out/`.
+- `platform-upgrade.yml`: `template-repository: <owner>/<repo>` заменить на `template-url: https://github.com/<owner>/<repo>.git`; `token-source` убрать.
+- Если `task image` вызывался со своими `KO_ARGS` для `--tags`/`--image-label` или с `BUF_AGAINST=.git#branch=main` — убрать: это теперь делает CLI.
+- Тег шаблона `vX.Y.Z` ставит только его выпуск: `platform-upgrade` берёт наибольший тег и тег, поставленный вручную, не отличит.
+
 ## [0.2.0] - 2026-12-18
 
 Логика скриптов и эталон линтера переехали в CLI `platform-ci` на Go; общий слой больше не привязан к GitHub. Решения и замеры — в ADR 0003.
@@ -65,6 +104,7 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/a1exv1/go-platform-ci/releases/tag/v0.1.0

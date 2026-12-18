@@ -2,11 +2,11 @@
 
 Общие CI-материалы для репозиториев платформы `go-platform-*`: CLI `platform-ci`, Taskfile-модули, эталонная конфигурация golangci-lint, пресеты Renovate и переиспользуемые workflows GitHub Actions. Один репозиторий задаёт то, что должно одинаково обновляться в библиотеках и сервисах.
 
-Логика платформы (сборка конфига линтера, сверка версий, проверки выпуска) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub только организуют задачи. Сами репозитории платформы хостятся на GitHub, но платформа рассчитана и на проекты в GitLab: CLI понимает окружение и адреса обоих.
+Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, но платформа рассчитана и на проекты в GitLab: CLI понимает окружение и адреса обоих.
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.2.0`), include Taskfile (`?ref=v0.2.0`) и пресет Renovate (`#v0.2.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.3.0`), include Taskfile (`?ref=v0.3.0`) и пресет Renovate (`#v0.3.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
-Входы и выходы workflow, имена задач Taskfile и имена пресетов — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
+Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
 | Каталог | Что внутри |
 |---|---|
@@ -16,7 +16,7 @@
 | `golangci/` | эталон golangci-lint в двух слоях (`hygiene.yml`, `golden-path.yml`), встроенный в CLI (`embed.go`) |
 | `renovate/` | пресеты `default`, `library`, `service`, `template` |
 | `internal/fixtures/` | интеграционные тесты taskfiles на фикстурах и пресетов Renovate |
-| `scripts/test/` | `workflows_test.sh` — статические проверки workflows |
+| `internal/workflows/` | тест тонкости адаптера и статические проверки workflows |
 | `tests/` | фикстуры: библиотека `go-library` и сервис `go-service` |
 
 ## Подключение библиотеки
@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.2.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.3.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -66,7 +66,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.2.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.3.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -85,7 +85,7 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.2.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.3.0
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
@@ -146,7 +146,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.2.0"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.3.0"]
 }
 ```
 
@@ -157,13 +157,11 @@ linters:
 ```gitignore
 .bin/
 .golangci.yml
-coverage.out
-report.xml
-golangci.sarif
+.ci-out/
 .task/
 ```
 
-`.bin/` — `platform-ci`, golangci-lint и служебные файлы, `.golangci.yml` — результат `lint-config`, `coverage.out` и `report.xml` — результат `task test`, `golangci.sarif` — отчёт `lint` в CI, `.task/` — кеш удалённых Taskfile.
+`.bin/` — `platform-ci`, golangci-lint и служебные файлы, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile. Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
 
 Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт общий Taskfile.
 
@@ -192,7 +190,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.2.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.3.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -216,7 +214,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.2.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.3.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -232,10 +230,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.2.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.3.0
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.2.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.3.0
     flatten: true
 
 tasks: {}
@@ -257,12 +255,12 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.2.0
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.3.0
     permissions:
       contents: read
 ```
 
-В v0.1 это заглушка: читает `template:` из `.platform.yaml`, сравнивает с последним релизом шаблона и пишет в сводку задачи, если доступна новая версия. PR не открывает.
+Пока это заглушка: читает `template:` из `.platform.yaml`, сравнивает с наибольшим тегом `vX.Y.Z` шаблона (`git ls-remote` по входу `template-url`) и пишет в сводку задачи, если доступна новая версия. PR не открывает. Теги шаблона ставит только его выпуск: тег `vX.Y.Z`, поставленный вручную, — нарушение процесса, и `platform-upgrade` его не отличит.
 
 ### Остальное
 
@@ -272,7 +270,7 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.2.0"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.3.0"]
   }
   ```
 
@@ -311,17 +309,56 @@ export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock
 
 testcontainers запускает служебный контейнер ryuk, который убирает контейнеры тестов. После прогона он какое-то время остаётся запущенным — это нормально.
 
+## Контракт `.ci-out/`
+
+Задачи пишут отчёты и значения для адаптера CI в каталог `.ci-out/` в корне модуля — всегда, локально и в CI. Каждая задача перед запуском удаляет только свои файлы (задачи идут параллельно). Каталог добавляется в `.gitignore`. Решения и выдержки из документации хостингов — в [ADR 0004](docs/adr/0004-ci-out-contract.md).
+
+| Файл | Задача | Формат | Когда отсутствует |
+|---|---|---|---|
+| `junit.xml` | `test` | JUnit XML (gotestsum) | тесты не запускались (ошибка сборки до gotestsum) |
+| `coverage.out` | `test` | профиль покрытия Go | тесты не запускались или упала сборка пакета |
+| `coverage.xml` | `test` | Cobertura XML, пути файлов от корня репозитория | нет `coverage.out` |
+| `summary/test.md` | `test` | Markdown: итог, тесты/упало/ошибок, покрытие | задачу отменили до отчёта |
+| `junit-integration.xml` | `test-integration` | JUnit XML | нет `*_integration_test.go` |
+| `summary/test-integration.md` | `test-integration` | Markdown | задачу отменили |
+| `integration.env` | `has-integration` | `KEY=value` | никогда (после успешного запуска задачи) |
+| `lint.sarif` | `lint` | SARIF 2.1.0, пути от корня репозитория | golangci-lint не запустился (ошибка установки или конфига) |
+| `lint.codeclimate.json` | `lint` | Code Climate JSON (GitLab Code Quality), пути от корня репозитория | то же |
+| `image.env` | `image` | `KEY=value` | сборка или публикация не удалась |
+| `summary/image.md` | `image` | Markdown | то же |
+| `summary/proto-breaking.md` | `proto-breaking` | Markdown: пропуск и причина | проверка выполнялась (пишется только при пропуске) |
+| `platform-upgrade.env` | `platform-upgrade` | `KEY=value` | нет `.platform.yaml` или ошибка `git ls-remote` |
+| `summary/platform-upgrade.md` | `platform-upgrade` | Markdown | то же |
+| `summary/release.md` | `release-publish` | Markdown: версия, SHA, адрес релиза | выпуск не состоялся; при `DRY_RUN=true` — что было бы создано |
+
+| Файл | Ключ | Значение |
+|---|---|---|
+| `integration.env` | `PLATFORM_CI_HAS_INTEGRATION` | `true` или `false` |
+| `image.env` | `PLATFORM_CI_IMAGE` | рабочая ссылка на образ: при `PLATFORM_CI_PUSHED=true` — `<репозиторий>@sha256:<digest>`, при `false` — ссылка, которую ko выдал для локального Docker |
+| `image.env` | `PLATFORM_CI_IMAGE_TAG` | тег образа (равен версии сборки) |
+| `image.env` | `PLATFORM_CI_BUILD_VERSION` | версия сборки: имя тега или `<ветка>-<7 символов SHA>`; вне CI — `git describe` |
+| `image.env` | `PLATFORM_CI_PUSHED` | `true` (опубликован) или `false` (загружен в локальный Docker) |
+| `platform-upgrade.env` | `PLATFORM_CI_TEMPLATE_CURRENT`, `PLATFORM_CI_TEMPLATE_LATEST`, `PLATFORM_CI_TEMPLATE_UPGRADE` | версия из `.platform.yaml`, наибольший тег шаблона (пусто — тегов нет), `true`/`false` |
+
+Формат `*.env` одинаково безопасен для `$GITHUB_OUTPUT` и dotenv-отчёта GitLab: строка `KEY=value` на ключ, без пустых строк, комментариев и кавычек; имя — `PLATFORM_CI_[A-Z0-9_]+`; значение — одна строка из `[A-Za-z0-9._:/@+=-]`; файл до 5 КБ. Недопустимое значение CLI не экранирует, а отвергает ошибкой задачи.
+
+Адаптер не падает на отсутствующем необязательном файле: на GitHub шаг выполняется по условию `hashFiles(...) != ''` (вместе с `!cancelled()`, где отчёт нужен и при падении), `actions/upload-artifact` — с `if-no-files-found: ignore`. Обязательные файлы (`image.env` после успешного `task image`, `integration.env` после `task has-integration`) читаются без условия.
+
 ## CLI `platform-ci`
 
-Ставится в `.bin/` задачами `ci-install` и `ci-install-service`. Коды выхода: 0 — успех, 1 — найдено расхождение или проблема, 2 — неверные аргументы или входные файлы. Сообщения — с префиксом `<подкоманда>: `. Флаги каждой подкоманды — `platform-ci <подкоманда> -h`.
+Ставится в `.bin/` задачами `ci-install` и `ci-install-service`. Коды выхода: 0 — успех, 1 — найдено расхождение или проблема, 2 — неверные аргументы или входные файлы. Сообщения — с префиксом `<подкоманда>: `; на GitHub ошибка ещё и печатается аннотацией `::error`. Флаги каждой подкоманды — `platform-ci <подкоманда> -h`.
 
 | Подкоманда | Что делает |
 |---|---|
 | `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` |
 | `version-check` | сверяет версию вызванного адаптера CI с `?ref=` include общих Taskfile |
-| `release-check` | проверка перед выпуском: CHANGELOG, теги, модуль в `proxy.golang.org` по SHA (вне CI — `HEAD` рабочей копии) |
+| `release-check` | проверка перед выпуском: ветка не ушла вперёд, CHANGELOG, теги (`git ls-remote`), запуск CI на коммите, модуль в `proxy.golang.org` по SHA (вне CI — `HEAD` рабочей копии) |
+| `release-publish` | повторная проверка тегов и CHANGELOG, тег и релиз через API хостинга, контроль, что тег указывает на проверенный коммит; `--dry-run` — только показать |
 | `release-notes` | текст раздела версии из CHANGELOG |
-| `platform-upgrade` | версия шаблона в `.platform.yaml` против последней |
+| `platform-upgrade` | версия шаблона в `.platform.yaml` против наибольшего тега `vX.Y.Z` шаблона |
+| `test-report` | сводка Markdown и Cobertura по JUnit и профилю покрытия; строка `total:` |
+| `image` | сборка образа ko: версия, репозиторий, метки OCI, `image.env` |
+| `proto-breaking` | `buf breaking` против целевой ветки PR/MR (вне CI — локальной ветки) |
 | `env` | окружение CI строками `KEY=value` |
 | `version` | версия `platform-ci` |
 
@@ -337,6 +374,9 @@ testcontainers запускает служебный контейнер ryuk, к
 | `PLATFORM_CI_SHA` | SHA коммита запуска |
 | `PLATFORM_CI_IS_PR` | `true` или `false` (строчными): запуск в PR (`pull_request`, `pull_request_target`) или MR (`CI_MERGE_REQUEST_IID`) |
 | `PLATFORM_CI_BASE_BRANCH` | целевая ветка PR/MR (`GITHUB_BASE_REF`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME`); иначе пусто |
+| `PLATFORM_CI_REGISTRY_IMAGE` | репозиторий образа во встроенном реестре: `ghcr.io/<owner>/<repo>` строчными на GitHub, `CI_REGISTRY_IMAGE` на GitLab; вне CI пусто |
+
+Операции хостинга (статус CI на коммите, создание релиза) — в `internal/forge`: REST API на стандартной библиотеке, тайм-аут 30 секунд, токен в сообщения об ошибках не попадает. Адрес API — `GITHUB_API_URL` (или флаг `--api-url`), токен — `GH_TOKEN`, затем `GITHUB_TOKEN`. Реализация GitLab появится в v0.4. Теги и SHA веток читаются `git ls-remote`; в CI токен хостинга передаётся git через `GIT_CONFIG_*`, только если адрес на том же хосте.
 
 ## Задачи Taskfile
 
@@ -344,24 +384,25 @@ testcontainers запускает служебный контейнер ryuk, к
 
 | Задача | Что делает |
 |---|---|
-| `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`; `LINT_ARGS` дописываются к команде |
+| `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`: текст в stdout, `.ci-out/lint.sarif` и `.ci-out/lint.codeclimate.json` за один запуск; `LINT_ARGS` дописываются к команде |
 | `lint-install` | ставит golangci-lint `GOLANGCI_LINT_VERSION` в `./.bin` официальным скриптом `install.sh` из тега той же версии (пропускается, если нужная версия уже стоит) |
 | `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` (`platform-ci lint-config`, без сети) |
 | `ci-install` | ставит `platform-ci` в `./.bin`: при удалённом include — `go install` версии из `?ref=`, при локальном — `go build` из рабочей копии; один раз за запуск `task`, запись атомарная |
 | `version-check` | `platform-ci version-check`: версия вызванного адаптера CI = `?ref=` include общих Taskfile; переменные `WORKFLOW_REF`, `WORKFLOW_SHA` (обязательны), `ALLOWED_REPOS` |
-| `release-check` | `platform-ci release-check`: CHANGELOG, теги и модуль в `proxy.golang.org` по SHA коммита; переменные `VERSION`, `TAGS_FILE` (обязательны), `SHA`, `REPO_URL`, `RELEASE_PROXY_CHECK` |
+| `release-check` | `platform-ci release-check`: ветка `BRANCH` на сервере не ушла вперёд, CHANGELOG, теги (`git ls-remote`), последний запуск `CI_WORKFLOW` на коммите успешен, модуль в `proxy.golang.org` по SHA; переменные `VERSION` (обязательна), `BRANCH` (`main`), `CI_WORKFLOW` (пусто — без проверки CI), `SHA`, `REPO_URL`, `TAGS_FILE`, `RELEASE_PROXY_CHECK` |
+| `release-publish` | `platform-ci release-publish`: тег и релиз на хостинге, `.ci-out/summary/release.md`; переменные `VERSION` (обязательна), `DRY_RUN`, `SHA`, `REPO_URL` |
 | `release-notes` | `platform-ci release-notes`: текст раздела версии из `CHANGELOG.md` в stdout; переменная `VERSION` |
-| `test` | юнит-тесты с `-race` через gotestsum: `report.xml` (JUnit), `coverage.out` и строка `total:` |
-| `test-integration` | интеграционные тесты (`-tags integration`, файлы `*_integration_test.go`) |
-| `cover` | покрытие по функциям (нужен `coverage.out` от `test`) |
+| `test` | юнит-тесты с `-race` через gotestsum: `.ci-out/junit.xml`, `coverage.out`, `coverage.xml`, `summary/test.md` и строка `total:`; отчёт пишется и при падении тестов, код выхода тестов сохраняется |
+| `test-integration` | интеграционные тесты (`-tags integration`, файлы `*_integration_test.go`): `.ci-out/junit-integration.xml`, `summary/test-integration.md`; без таких файлов — успешно, Go не нужен |
+| `cover` | покрытие по функциям (нужен `.ci-out/coverage.out` от `test`) |
 | `vuln` | govulncheck по модулю (и по `tools/go.mod`, если есть); код 3 при находке |
 | `tidy` | `go mod tidy` (и в `tools/`, если есть) |
 | `tidy-check` | `go mod tidy -diff`: падает, если tidy что-то меняет |
 | `generate-check` | `go generate ./...`, затем падает, если изменились отслеживаемые файлы или появились новые |
 | `deps-outdated` | какие зависимости можно обновить (`go list -m -u all`) |
-| `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go`; код всегда 0 |
+| `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go` — и пишет `.ci-out/integration.env`; код всегда 0 |
 
-| Переменная | Значение в v0.2.0 | Назначение |
+| Переменная | Значение в v0.3.0 | Назначение |
 |---|---|---|
 | `GOTESTSUM_VERSION` | `v1.13.0` | версия gotestsum |
 | `GOVULNCHECK_VERSION` | `v1.11.0` | версия govulncheck |
@@ -370,6 +411,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `PLATFORM_MODULE_PREFIX` | `github.com/a1exv1/go-platform-` | префикс путей модулей платформы: им нельзя отключать правила эталона |
 | `GOIMPORTS_LOCAL_PREFIX` | пусто | `goimports.local-prefixes`; пусто — `github.com/a1exv1/go-platform` для модуля платформы, иначе путь модуля |
 | `RELEASE_PROXY_CHECK` | `true` | `false` — не проверять модуль в `proxy.golang.org` (приватные репозитории) |
+| `TEST_TITLE` | `test` | заголовок `summary/test.md`, например `test, Go 1.27.5` |
 
 Задачи выполняются с `GOTOOLCHAIN=local`. Инструменты запускаются как `go run <пакет>@<версия>`; версии поднимает Renovate в `ci`, потребитель получает их с новой версией `ci`. Переменные передаются в командной строке: `task lint GOIMPORTS_LOCAL_PREFIX=example.com`.
 
@@ -379,9 +421,9 @@ testcontainers запускает служебный контейнер ryuk, к
 |---|---|
 | `arch-lint` | `go-arch-lint check` по `.go-arch-lint.yml` |
 | `proto-lint` | `buf lint` по `buf.yaml` |
-| `proto-breaking` | `buf breaking --against "$BUF_AGAINST"` (по умолчанию `.git#branch=main`) |
-| `image` | образ ko главного пакета; последняя строка stdout — ссылка на образ |
-| `platform-upgrade` | `platform-ci platform-upgrade`: версия шаблона в `.platform.yaml` против `LATEST`; печатает `current=… latest=… upgrade=true\|false` (без `LATEST` — только `current=…`) |
+| `proto-breaking` | `platform-ci proto-breaking`: `buf breaking` в PR/MR — против целевой ветки (`origin/<ветка>`, нужна история), вне CI — против локальной ветки `BASE`; `BUF_AGAINST` перекрывает всё. Нет `.proto` в базе или CI не в PR/MR — пропуск со сводкой |
+| `image` | `platform-ci image`: образ ko главного пакета, `.ci-out/image.env` и `summary/image.md`; последняя строка stdout ko — ссылка на образ |
+| `platform-upgrade` | `platform-ci platform-upgrade`: версия шаблона в `.platform.yaml` против наибольшего тега `vX.Y.Z` шаблона (`TEMPLATE_URL`) или `LATEST`; печатает `current=… latest=… upgrade=true\|false`, пишет `.ci-out/platform-upgrade.env` и сводку |
 | `ci-install-service` | то же, что `ci-install` из `go.yml`: одноимённые задачи двух include с `flatten` Task не допускает |
 
 | Переменная | По умолчанию | Назначение |
@@ -390,17 +432,20 @@ testcontainers запускает служебный контейнер ryuk, к
 | `BUF_VERSION` | `v1.76.0` | версия buf |
 | `KO_VERSION` | `v0.19.2` | версия ko |
 | `KO_BASE_IMAGE` | `gcr.io/distroless/static-debian13:nonroot` | базовый образ |
-| `BUF_AGAINST` | `.git#branch=main` | с чем сравнивает `proto-breaking` |
+| `BUF_AGAINST` | пусто | с чем сравнивает `proto-breaking`; перекрывает выбор базы |
+| `BASE` | `main` | ветка для `proto-breaking` вне CI |
 | `MAIN_PACKAGE` | единственный каталог в `./cmd/` | главный пакет образа; если каталогов не один — ошибка с подсказкой |
 | `BUILDINFO_PACKAGE` | `github.com/a1exv1/go-platform-core/buildinfo` | пакет, в `version` и `commit` которого ldflags пишут версию и коммит |
-| `VERSION` | `git describe --tags --always --dirty` | версия сборки |
-| `COMMIT` | `git rev-parse HEAD` | коммит сборки |
-| `IMAGE_REPO` | `ko.local/<имя пакета>` при `PUSH=false` | репозиторий образа; при `PUSH=true` обязателен |
-| `PUSH` | `false` | `false` — загрузить в локальный Docker, `true` — опубликовать |
-| `KO_ARGS` | пусто | дополнительные аргументы `ko build`, например `--tags=…`, `--image-label=…` |
-| `LATEST`, `PLATFORM_FILE` | пусто, `.platform.yaml` | для `platform-upgrade` |
+| `VERSION` | тег; `<ветка>-<7 символов SHA>`; вне CI — `git describe --tags --always --dirty` | версия сборки и тег образа (символы вне `[A-Za-z0-9_.-]` заменяются на `-`) |
+| `COMMIT` | SHA запуска CI, вне CI — `git rev-parse HEAD` | коммит сборки |
+| `IMAGE_REPO` | по хостингу | репозиторий образа целиком; перекрывает всё |
+| `IMAGE_NAME` | пусто | имя образа: на GitHub — `ghcr.io/<owner>/<IMAGE_NAME>`, на GitLab — `$CI_REGISTRY_IMAGE/<IMAGE_NAME>`; без него — `ghcr.io/<owner>/<repo>` или `$CI_REGISTRY_IMAGE`; вне CI — `ko.local/<IMAGE_NAME или имя пакета>` |
+| `PUSH` | `false` | `false` — загрузить в локальный Docker, `true` — опубликовать (вне CI нужен `IMAGE_REPO`) |
+| `KO_ARGS` | пусто | дополнительные аргументы `ko build`, например `--platform=linux/arm64` |
+| `TEMPLATE_URL` | `https://github.com/a1exv1/go-platform-template.git` | git-адрес шаблона для `platform-upgrade` |
+| `LATEST`, `PLATFORM_FILE` | пусто, `.platform.yaml` | для `platform-upgrade`: версия без обращения к git; файл платформы |
 
-`image` собирает с `CGO_ENABLED=0` под `linux/amd64` (платформа ko по умолчанию).
+`image` собирает с `CGO_ENABLED=0` под `linux/amd64` (платформа ko по умолчанию). Тег образа — версия сборки; метки OCI `org.opencontainers.image.revision`, `.version` и, в CI, `.source` (адрес репозитория) ставит CLI.
 
 ## Workflows: входы и выходы
 
@@ -422,13 +467,13 @@ testcontainers запускает служебный контейнер ryuk, к
 
 | Задача | Что делает | Права |
 |---|---|---|
-| `setup` | вычисляет версии Go и проверяет входы | нет |
+| `setup` | версии Go выражениями адаптера (вход или `GO_OLDSTABLE`/`GO_STABLE`) — матрице нужны выходы задачи | нет |
 | `version-check` | `task version-check`: версия вызова workflow = `?ref=` общих Taskfile в `Taskfile.yml`; допустимый адрес `ci` — `github.server_url`/`job.workflow_repository` | `contents: read` |
-| `lint` | `task lint`, SARIF в code scanning (кроме PR из форков) | `contents: read`, `security-events: write` |
+| `lint` | `task lint`, `.ci-out/lint.sarif` в code scanning (кроме PR из форков) | `contents: read`, `security-events: write` |
 | `tidy` | `task tidy-check` | `contents: read` |
 | `generate` | `task generate-check` | `contents: read` |
-| `test (go X)` | `task test` по матрице; итог и покрытие — в сводку задачи, `report.xml` — артефактом `junit-go<версия>` | `contents: read` |
-| `integration` | `task test-integration`, если есть `*_integration_test.go`; иначе успешно без тестов | `contents: read` |
+| `test (go X)` | `task test` по матрице; `summary/test.md` — в сводку задачи, `.ci-out/` — артефактом `test-go<версия>` | `contents: read` |
+| `integration` | `task has-integration`, Go ставится, только если есть `*_integration_test.go`; `task test-integration`; сводка и `junit-integration.xml` артефактом `test-integration` | `contents: read` |
 | `vuln` | `task vuln` | `contents: read` |
 
 По расписанию (`schedule`) выполняется только `vuln`. Устаревшие запуски отменяются только в PR.
@@ -446,7 +491,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `trusted-hosts` | string | `github.com` | как в `go-library.yml` |
 | `main-package` | string | `""` | главный пакет образа, например `./cmd/app`; пусто — единственный каталог в `./cmd/` |
 | `buildinfo-package` | string | `"github.com/a1exv1/go-platform-core/buildinfo"` | пакет для ldflags `version` и `commit` |
-| `image-name` | string | `""` | имя образа после `ghcr.io/<owner>/`; пусто — имя репозитория |
+| `image-name` | string | `""` | имя образа после `ghcr.io/<owner>/`; пусто — имя репозитория (переменная `IMAGE_NAME` задачи `image`) |
 | `publish` | boolean | `true` | публиковать образ при push или `workflow_dispatch` по `main` и тегам `v*` |
 | `schedule-only` | boolean | `false` | служебный, как в `go-library.yml` |
 | `artifact-prefix` | string | `""` | служебный, как в `go-library.yml` |
@@ -454,18 +499,17 @@ testcontainers запускает служебный контейнер ryuk, к
 | Выход | Значение |
 |---|---|
 | `image` | опубликованный образ `ghcr.io/<owner>/<image-name>@sha256:…`; пусто, если не публиковали |
-| `version` | версия сборки: имя тега или `<ветка>-<7 символов SHA>` |
+| `version` | версия сборки: имя тега или `<ветка>-<7 символов SHA>`; заполнена и без публикации |
 
 | Задача | Что делает | Права |
 |---|---|---|
 | `library` | вызов `go-library.yml` со всеми входами | `contents: read`, `security-events: write` |
-| `setup` | версия Go, версия сборки, имя образа, решение о публикации | нет |
 | `arch-lint` | `task arch-lint` | `contents: read` |
-| `proto` | `task proto-lint`; в PR — `task proto-breaking` против целевой ветки (пропускается с notice, если в ней ещё нет `.proto`) | `contents: read` |
-| `image` | сборка без публикации, когда публикация не положена | `contents: read` |
-| `image-publish` | публикация в `ghcr.io` после успеха `library`, `arch-lint`, `proto` | `contents: read`, `packages: write` |
+| `proto` | `task proto-lint`; в PR — `task proto-breaking` против целевой ветки (пропуск со сводкой и notice, если в ней ещё нет `.proto`) | `contents: read` |
+| `image` | `task image PUSH=false`, когда публикация не положена | `contents: read` |
+| `image-publish` | `task image PUSH=true` после успеха `library`, `arch-lint`, `proto` | `contents: read`, `packages: write` |
 
-Тег образа — версия сборки, метки OCI: `org.opencontainers.image.source`, `.revision`, `.version`. Образ — только `linux/amd64`.
+Правило публикации — в адаптере: образ публикуется, если вход `publish` равен `true`, запуск — push или ручной (`workflow_dispatch`), а ref — ветка `main` или тег `v*`; публикация ждёт все проверки. В остальных случаях образ только собирается. Версию сборки, репозиторий, тег и метки OCI вычисляет `task image` ([переменные](#taskfilesserviceyml)); `IMAGE_REPO` в `env` вызывающей задачи перекрывает репозиторий. Образ — только `linux/amd64`.
 
 ### `release.yml`
 
@@ -480,7 +524,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `task-version` | string | `"3.55.0"` | версия Task |
 | `trusted-hosts` | string | `github.com` | хосты удалённых Taskfile, которым `task` доверяет без вопроса (`--trusted-hosts`), через запятую |
 
-Проверки — задачи `release-check` и `release-notes` общего Taskfile, то есть CLI той версии `ci`, что в `?ref=` Taskfile репозитория.
+Проверки и выпуск — задачи `release-check` и `release-publish` общего Taskfile, то есть CLI той версии `ci`, что в `?ref=` Taskfile репозитория. Запуск `dispatch-workflow` на теге — `gh workflow run`: операция только GitHub (на GitLab пайплайн тега запускается сам).
 
 Выходов нет. Задачи: `check` (`contents: read`, `actions: read`) и `publish` (`contents: write`, `actions: write`, в окружении `environment`).
 
@@ -488,15 +532,20 @@ testcontainers запускает служебный контейнер ryuk, к
 
 | Вход | Тип | По умолчанию | Назначение |
 |---|---|---|---|
-| `template-repository` | string | `a1exv1/go-platform-template` | репозиторий шаблона, чей последний релиз сравнивается с `.platform.yaml` |
+| `template-url` | string | `https://github.com/a1exv1/go-platform-template.git` | git-адрес шаблона, чьи теги `vX.Y.Z` сравниваются с `.platform.yaml` |
 | `new-version` | string | `""` | версия генератора (пока не используется) |
-| `token-source` | string | `github-token` | источник токена; в v0.1 — только `github-token` |
 | `working-directory` | string | `.` | каталог сервиса с `.platform.yaml` и `Taskfile.yml` |
 | `go-version` | string | `""` | версия Go для `platform-ci`; пусто — директива `go` из `go.mod` сервиса |
 | `task-version` | string | `"3.55.0"` | версия Task |
 | `trusted-hosts` | string | `github.com` | хосты удалённых Taskfile, которым `task` доверяет без вопроса (`--trusted-hosts`), через запятую |
 
-Выходов нет. Задача `upgrade` (`contents: read`). Нет `.platform.yaml` или поля `template` — ошибка; у шаблона нет релизов — успешно, «обновления нет».
+| Выход | Значение |
+|---|---|
+| `current` | версия шаблона в `.platform.yaml` |
+| `latest` | наибольший тег `vX.Y.Z` шаблона; пусто, если тегов нет |
+| `upgrade` | `true`, если `latest` новее `current` |
+
+Задача `upgrade` (`contents: read`). Нет `.platform.yaml` или поля `template` — ошибка; шаблон недоступен — ошибка, а не «обновления нет»; у шаблона нет тегов — успешно, `upgrade=false`. Приватный шаблон на том же хостинге читается токеном задачи.
 
 ## Пресеты Renovate
 
@@ -545,7 +594,9 @@ testcontainers запускает служебный контейнер ryuk, к
 
 Ссылки в CHANGELOG принимаются в формах GitHub (`/compare/`, `/releases/tag/`) и GitLab (`/-/compare/`, `/-/releases/`, `/-/tags/`).
 
-Затем задача `publish` в окружении `release` повторяет проверку тегов и CHANGELOG и вызывает `gh release create vX.Y.Z --target <SHA>` с текстом раздела CHANGELOG. После этого она через API проверяет, что тег `vX.Y.Z` указывает на проверенный коммит; если тег успели создать раньше на другом коммите, Release оказался на чужом теге — шаг падает, нужны ручные действия. Если задан `dispatch-workflow`, она затем запускает этот workflow на теге (`gh workflow run <файл> --ref vX.Y.Z`); у сервиса так публикуется образ `vX.Y.Z`. Если запуск не удался, выпуск уже сделан: шаг падает с командой для ручного запуска.
+Затем задача `publish` в окружении `release` выполняет `task release-publish`: повторяет проверку тегов и CHANGELOG и создаёт через API релиз `vX.Y.Z` на проверенном SHA с текстом раздела CHANGELOG. После этого `git ls-remote` проверяет, что тег `vX.Y.Z` указывает на проверенный коммит; если тег успели создать раньше на другом коммите, релиз оказался на чужом теге — шаг падает, нужны ручные действия. Если задан `dispatch-workflow`, она затем запускает этот workflow на теге (`gh workflow run <файл> --ref vX.Y.Z`); у сервиса так публикуется образ `vX.Y.Z`. Если запуск не удался, выпуск уже сделан: запустите workflow на теге вручную.
+
+Локально тот же выпуск проверяется без изменений на сервере: `task release-check VERSION=vX.Y.Z` и `GH_TOKEN=$(gh auth token) task release-publish VERSION=vX.Y.Z DRY_RUN=true`.
 
 Если дата в разделе не совпала с датой запуска (выпуск перенесли на другой день), дату правят PR в `main` и запускают выпуск заново.
 
@@ -599,13 +650,13 @@ task test-integration  # интеграционные тесты (internal/fixtu
 task test-fixtures   # то же, только тесты фикстур
 task test-renovate   # тег renovate: сухой прогон извлечения и статические проверки пресетов
 task lint-ci         # renovate-config-validator, actionlint, zizmor
-task test-workflows  # scripts/test/workflows_test.sh
+task test-workflows  # internal/workflows: тест тонкости и статические проверки workflows
 ```
 
 - `task lint-ci` в CI и локально — одна и та же команда. zizmor выполняет онлайн-аудиты, только если задан `GH_TOKEN` (в CI задан всегда); локально: `GH_TOKEN=$(gh auth token) task lint-ci`.
 - Фикстуры подключают `taskfiles/` локальным путём (`../../taskfiles/go.yml`), поэтому CI на ветке проверяет Taskfile и CLI этого же коммита, а не опубликованный тег. `ci.yml` вызывает workflows как `./.github/workflows/…` — тоже из этого коммита, в том числе `go-library.yml` для корневого модуля. `version-check` допускает локальный include только в самом `go-platform-ci`.
 - Отрицательные проверки (`internal/fixtures`): сломанная копия фикстуры во временном git-репозитории должна дать падение — лишний `require` (`tidy-check`), испорченный и новый сгенерированный файл (`generate-check`), запрещённый импорт (`lint`, `arch-lint`), `null` в модуле платформы (`lint-config`), proto без пакета и удалённое поле (`proto-lint`, `proto-breaking`). Сверку версий `version-check` проверяют юнит-тесты `internal/versioncheck`.
-- `scripts/test/workflows_test.sh` проверяет workflows: ключи `with:` есть среди входов вызываемого workflow, reusable workflows не вызывают соседей через `./` (только `$/`), в `concurrency` нет `github.job`, все задачи `ci.yml` перечислены в `needs` у `ci-ok`.
+- `internal/workflows` проверяет workflows. Тест тонкости: в `run:` reusable workflows одна строка без `if`, `case`, `for`, `while`, `jq`, `sed`, `awk`, `;`, `&&`, `||`, `$(`, обратных кавычек и `${{` — логика уходит в `platform-ci` и Taskfile; выражения в `if`, `outputs`, `with`, `env`, `strategy` — язык адаптера, `ci.yml` самого репозитория исключён. Кроме того: ключи `with:` есть среди входов вызываемого workflow, reusable workflows не вызывают соседей через `./` (только `$/`), в `concurrency` нет `github.job`, все задачи `ci.yml` перечислены в `needs` у `ci-ok`.
 - Новая задача в `ci.yml` добавляется в `needs` задачи `ci-ok` — это единственная обязательная проверка `main`.
 
 ## Лицензия

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage line-rate="0.5385" branch-rate="0" lines-covered="7" lines-valid="13" branches-covered="0" branches-valid="0" complexity="0" version="platform-ci" timestamp="0">
+  <sources>
+    <source>.</source>
+  </sources>
+  <packages>
+    <package name="example.com/m/a" line-rate="0.7778" branch-rate="0" complexity="0">
+      <classes>
+        <class name="a.go" filename="tests/m/a/a.go" line-rate="0.7143" branch-rate="0" complexity="0">
+          <methods></methods>
+          <lines>
+            <line number="3" hits="1"></line>
+            <line number="4" hits="1"></line>
+            <line number="5" hits="1"></line>
+            <line number="7" hits="2"></line>
+            <line number="8" hits="2"></line>
+            <line number="9" hits="0"></line>
+            <line number="10" hits="0"></line>
+          </lines>
+        </class>
+        <class name="b.go" filename="tests/m/a/b.go" line-rate="1.0000" branch-rate="0" complexity="0">
+          <methods></methods>
+          <lines>
+            <line number="3" hits="3"></line>
+            <line number="4" hits="3"></line>
+          </lines>
+        </class>
+      </classes>
+    </package>
+    <package name="example.com/m/b" line-rate="0.0000" branch-rate="0" complexity="0">
+      <classes>
+        <class name="c.go" filename="tests/m/b/c.go" line-rate="0.0000" branch-rate="0" complexity="0">
+          <methods></methods>
+          <lines>
+            <line number="3" hits="0"></line>
+            <line number="4" hits="0"></line>
+            <line number="5" hits="0"></line>
+            <line number="6" hits="0"></line>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

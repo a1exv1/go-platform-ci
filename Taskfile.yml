@@ -15,7 +15,6 @@ vars:
   ACTIONLINT_VERSION: "v1.7.12" # renovate: datasource=go depName=github.com/rhysd/actionlint
   ZIZMOR_VERSION: "1.33.1" # renovate: datasource=pypi depName=zizmor
   RENOVATE_VERSION: "45.40.1" # renovate: datasource=npm depName=renovate
-  YQ_VERSION: "v4.55.1" # renovate: datasource=go depName=github.com/mikefarah/yq/v4
 
 tasks:
   lint-ci:
@@ -39,11 +38,9 @@ tasks:
       - go test -tags renovate -count=1 -run 'TestRenovate' ./internal/fixtures/
 
   test-workflows:
-    desc: Статические проверки .github/workflows, которых нет в actionlint и zizmor
-    env:
-      YQ: go run github.com/mikefarah/yq/v4@{{.YQ_VERSION}}
+    desc: Тест тонкости адаптера и статические проверки .github/workflows, которых нет в actionlint и zizmor
     cmds:
-      - scripts/test/workflows_test.sh
+      - go test -count=1 ./internal/workflows/
 
   check:
     desc: Всё сразу — линтеры, юнит- и интеграционные тесты, тесты Renovate, проверки workflows

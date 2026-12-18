@@ -49,40 +49,21 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
-  # Вычисляет версии Go: env недоступен в strategy.matrix, поэтому — через выходы задачи.
+  # Версии Go: env недоступен в strategy.matrix, поэтому — через выходы задачи. Выходы — выражения
+  # адаптера (вход или литералы GO_OLDSTABLE/GO_STABLE); формат проверяют fromJSON и setup-go.
   setup:
     name: setup
     runs-on: ubuntu-24.04
     permissions: {}
     outputs:
-      go-versions: ${{ steps.go.outputs.versions }}
-      go-version: ${{ steps.go.outputs.version }}
+      go-versions: ${{ inputs.go-versions || format('["{0}","{1}"]', env.GO_OLDSTABLE, env.GO_STABLE) }}
+      go-version: ${{ inputs.go-version || env.GO_STABLE }}
     steps:
       - name: Версии Go
-        id: go
         env:
-          IN_VERSIONS: ${{ inputs.go-versions }}
-          IN_VERSION: ${{ inputs.go-version }}
-        run: |
-          set -eu
-          re='^[0-9]+(\.[0-9x]+)*([a-z]+[0-9]*)?$'
-          if [ -n "$IN_VERSIONS" ]; then
-            if ! versions=$(printf '%s' "$IN_VERSIONS" | jq -c -e --arg re "$re" \
-              'if type == "array" and length > 0 and all(.[]; type == "string" and test($re)) then . else error("bad") end' 2>/dev/null); then
-              echo "::error title=go-versions::вход go-versions должен быть JSON-массивом строк-версий, например [\"1.26.12\",\"1.27.5\"]; значение см. во входе вызывающего workflow"
-              exit 1
-            fi
-          else
-            versions=$(jq -cn --arg a "$GO_OLDSTABLE" --arg b "$GO_STABLE" '[$a, $b]')
-          fi
-          version=${IN_VERSION:-$GO_STABLE}
-          if ! printf '%s' "$version" | grep -Eq "$re"; then
-            echo "::error title=go-version::вход go-version должен быть версией Go, например 1.27.5"
-            exit 1
-          fi
-          echo "versions=$versions" >>"$GITHUB_OUTPUT"
-          echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "Go: матрица $versions, остальные задачи $version"
+          GO_VERSIONS: ${{ inputs.go-versions || format('["{0}","{1}"]', env.GO_OLDSTABLE, env.GO_STABLE) }}
+          GO_VERSION: ${{ inputs.go-version || env.GO_STABLE }}
+        run: echo "Go — матрица $GO_VERSIONS, остальные задачи $GO_VERSION"
 
   version-check:
     name: version-check
@@ -112,9 +93,7 @@ jobs:
           WORKFLOW_REF: ${{ job.workflow_ref }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
           ALLOWED_REPOS: ${{ github.server_url }}/${{ job.workflow_repository }}
-        run: |
-          task --trusted-hosts "$TRUSTED_HOSTS" version-check \
-            WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA" ALLOWED_REPOS="$ALLOWED_REPOS"
+        run: task --trusted-hosts "$TRUSTED_HOSTS" version-check WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA" ALLOWED_REPOS="$ALLOWED_REPOS"
 
   lint:
     name: lint
@@ -142,31 +121,26 @@ jobs:
         with:
           version: ${{ inputs.task-version }}
       - name: Установить golangci-lint
-        id: install
-        run: |
-          task --trusted-hosts "$TRUSTED_HOSTS" lint-install
-          echo "version=$(.bin/golangci-lint version --short)" >>"$GITHUB_OUTPUT"
+        run: task --trusted-hosts "$TRUSTED_HOSTS" lint-install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/golangci-lint
-          key: golangci-lint-${{ runner.os }}-${{ steps.install.outputs.version }}-${{ hashFiles('**/go.sum') }}
+          key: golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-${{ hashFiles('**/go.sum') }}
           restore-keys: |
-            golangci-lint-${{ runner.os }}-${{ steps.install.outputs.version }}-
+            golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-
+      # Отчёты: .ci-out/lint.sarif и lint.codeclimate.json, пути от корня репозитория.
       - name: task lint
         env:
-          WORKDIR: ${{ inputs.working-directory }}
           GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
-        run: |
-          # SARIF для code scanning и обычный текстовый вывод в лог; пути — от корня репозитория.
-          task --trusted-hosts "$TRUSTED_HOSTS" lint LINT_ARGS="--output.sarif.path=golangci.sarif --output.text.path=stdout --path-prefix=$WORKDIR"
+        run: task --trusted-hosts "$TRUSTED_HOSTS" lint
       # PR из форка получает токен только на чтение — загрузка SARIF там невозможна.
       - name: SARIF в code scanning
         if: >-
-          !cancelled() && hashFiles(format('{0}/golangci.sarif', inputs.working-directory)) != '' &&
+          !cancelled() && hashFiles(format('{0}/.ci-out/lint.sarif', inputs.working-directory)) != '' &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          sarif_file: ${{ inputs.working-directory }}/golangci.sarif
+          sarif_file: ${{ inputs.working-directory }}/.ci-out/lint.sarif
           category: ${{ inputs.working-directory == '.' && 'golangci-lint' || format('golangci-lint/{0}', inputs.working-directory) }}
 
   tidy:
@@ -252,33 +226,20 @@ jobs:
         with:
           version: ${{ inputs.task-version }}
       - name: task test
-        id: test
-        run: task --trusted-hosts "$TRUSTED_HOSTS" test
-      - name: Итог в сводку задачи
-        if: ${{ !cancelled() }}
         env:
-          GO_VERSION: ${{ matrix.go }}
-          OUTCOME: ${{ steps.test.outcome }}
-        run: |
-          {
-            echo "### test, Go $GO_VERSION: $OUTCOME"
-            if [ -f report.xml ]; then
-              # Корневой <testsuites> gotestsum: tests, failures, errors.
-              head=$(grep -m1 -o '<testsuites[^>]*>' report.xml || true)
-              attr() { printf '%s' "$head" | sed -n "s/.* $1=\"\([0-9]*\)\".*/\1/p"; }
-              echo "Тесты: $(attr tests), упало: $(attr failures), ошибок: $(attr errors)"
-            fi
-            if [ -f coverage.out ]; then
-              echo "Покрытие: $(go tool cover -func=coverage.out | awk '/^total:/ {print $NF}')"
-            fi
-          } >>"$GITHUB_STEP_SUMMARY"
-      - name: JUnit артефактом
+          TEST_TITLE: test, Go ${{ matrix.go }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" test TEST_TITLE="$TEST_TITLE"
+      - name: Сводка в задачу
+        if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/test.md', inputs.working-directory)) != '' }}
+        run: cat .ci-out/summary/test.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.artifact-prefix }}junit-go${{ matrix.go }}
-          path: ${{ inputs.working-directory }}/report.xml
-          if-no-files-found: warn
+          name: ${{ inputs.artifact-prefix }}test-go${{ matrix.go }}
+          path: ${{ inputs.working-directory }}/.ci-out/
+          include-hidden-files: true
+          if-no-files-found: ignore
 
   integration:
     name: integration
@@ -300,23 +261,29 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
-      # Без *_integration_test.go задача завершается успешно, не ставя Go.
+      # Без *_integration_test.go задача завершается успешно, не ставя Go (.ci-out/integration.env).
       - name: Есть ли интеграционные тесты
+        run: task --trusted-hosts "$TRUSTED_HOSTS" has-integration
+      - name: integration.env в выходы шага
         id: has
-        run: |
-          has=$(task --trusted-hosts "$TRUSTED_HOSTS" has-integration)
-          echo "integration=$has" >>"$GITHUB_OUTPUT"
-          if [ "$has" != true ]; then
-            echo "### integration: нет *_integration_test.go, пропущено" >>"$GITHUB_STEP_SUMMARY"
-          fi
-      - if: steps.has.outputs.integration == 'true'
+        run: cat .ci-out/integration.env >>"$GITHUB_OUTPUT"
+      - if: steps.has.outputs.PLATFORM_CI_HAS_INTEGRATION == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.setup.outputs.go-version }}
           cache-dependency-path: "**/go.sum"
       - name: task test-integration
-        if: steps.has.outputs.integration == 'true'
         run: task --trusted-hosts "$TRUSTED_HOSTS" test-integration
+      - name: Сводка в задачу
+        if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/test-integration.md', inputs.working-directory)) != '' }}
+        run: cat .ci-out/summary/test-integration.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Отчёты артефактом
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}test-integration
+          path: ${{ inputs.working-directory }}/.ci-out/junit-integration.xml
+          if-no-files-found: ignore
 
   vuln:
     name: vuln

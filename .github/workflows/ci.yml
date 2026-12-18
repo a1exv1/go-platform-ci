@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Go — для yq в scripts/test/workflows_test.sh (go run, версия YQ_VERSION из Taskfile.yml).
+      # Тест тонкости и статические проверки workflows — Go-тесты internal/workflows.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -139,24 +139,73 @@ jobs:
       schedule-only: ${{ inputs.simulate-schedule == true }}
       artifact-prefix: service-
 
-  # До выхода шаблона template-repository указывает на сам go-platform-ci: пока у него нет
-  # релизов, проверяется путь «релизов нет»; после v0.1.0 — «релиз найден, версии равны».
+  # Шаблона на GitHub ещё нет, поэтому template-url — сам go-platform-ci: у него есть теги vX.Y.Z,
+  # а в .platform.yaml фикстуры — v0.1.0, значит ожидается upgrade=true.
   fixture-upgrade:
     name: fixture-upgrade
     uses: ./.github/workflows/platform-upgrade.yml
     permissions:
       contents: read
     with:
-      template-repository: a1exv1/go-platform-ci
+      template-url: https://github.com/a1exv1/go-platform-ci.git
       working-directory: tests/go-service
+
+  # Выходы reusable workflow на фикстурах: version сервиса заполнена и без публикации (PR),
+  # image — только при публикации; platform-upgrade нашёл тег новее v0.1.0.
+  fixture-outputs:
+    name: fixture-outputs
+    if: github.event_name != 'workflow_dispatch' || !inputs.simulate-schedule
+    needs: [fixture-service, fixture-upgrade]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Выходы
+        env:
+          VERSION: ${{ needs.fixture-service.outputs.version }}
+          IMAGE: ${{ needs.fixture-service.outputs.image }}
+          PUBLISHED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          UPGRADE: ${{ needs.fixture-upgrade.outputs.upgrade }}
+          LATEST: ${{ needs.fixture-upgrade.outputs.latest }}
+        run: |
+          set -euo pipefail
+          echo "version=$VERSION image=$IMAGE upgrade=$UPGRADE latest=$LATEST"
+          [ -n "$VERSION" ] || { echo "::error::пустой выход version"; exit 1; }
+          if [ "$PUBLISHED" = true ]; then
+            [[ "$IMAGE" =~ ^ghcr\.io/a1exv1/go-platform-ci/fixture-service@sha256:[0-9a-f]{64}$ ]] || { echo "::error::выход image: '$IMAGE'"; exit 1; }
+          else
+            [ -z "$IMAGE" ] || { echo "::error::image без публикации: '$IMAGE'"; exit 1; }
+          fi
+          [ "$UPGRADE" = true ] && [[ "$LATEST" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::platform-upgrade: upgrade=$UPGRADE latest=$LATEST"; exit 1; }
+
+  # Адаптер полагается на hashFiles для необязательных файлов .ci-out (каталог в .gitignore,
+  # модуль в подкаталоге): проверка, что hashFiles видит такие файлы после checkout.
+  hashfiles:
+    name: hashfiles
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Файл в игнорируемом .ci-out подкаталога
+        run: mkdir -p tests/go-library/.ci-out/summary && echo ok >tests/go-library/.ci-out/summary/x.md
+      - name: hashFiles видит файл
+        id: seen
+        if: hashFiles(format('{0}/.ci-out/summary/x.md', 'tests/go-library')) != ''
+        run: echo "seen=true" >>"$GITHUB_OUTPUT"
+      - name: Результат
+        env:
+          SEEN: ${{ steps.seen.outputs.seen }}
+        run: test "$SEEN" = true
 
   # Единственная обязательная проверка для защиты ветки: падает, если упала или отменена
   # любая задача выше. skipped допустим: при эмуляции расписания большинство задач пропускается.
-  # Новую задачу нужно добавить в needs (проверяет scripts/test/workflows_test.sh).
+  # Новую задачу нужно добавить в needs (проверяет internal/workflows).
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-service, fixture-upgrade]
+    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-service, fixture-upgrade, fixture-outputs, hashfiles]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

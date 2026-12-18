@@ -1,9 +1,11 @@
 name: platform-upgrade
 
-# Переиспользуемый workflow планового обновления скелета сервиса (заглушка v0.1).
-# Читает template из .platform.yaml, запрашивает последний релиз шаблона и, если он новее,
-# пишет в сводку задачи, что доступно обновление. PR не открывается: `new upgrade` ещё не реализован.
-# Нет .platform.yaml или поля template — ошибка. Ошибка API (кроме «релизов нет») роняет задачу.
+# Переиспользуемый workflow планового обновления скелета сервиса (заглушка).
+# Задача platform-upgrade читает template из .platform.yaml и сравнивает с наибольшим тегом vX.Y.Z
+# шаблона (git ls-remote по template-url); если он новее — сводка «доступен шаблон». PR не
+# открывается: `new upgrade` ещё не реализован. Теги шаблона ставит только его выпуск: тег vX.Y.Z,
+# поставленный вручную, считается нарушением процесса. Нет .platform.yaml или поля template —
+# ошибка; шаблон недоступен — ошибка, а не «обновления нет»; тегов нет — upgrade=false.
 #
 # Подключение у сервиса (.github/workflows/platform-upgrade.yml):
 #   on:
@@ -19,18 +21,14 @@ name: platform-upgrade
 on:
   workflow_call:
     inputs:
-      template-repository:
-        description: Репозиторий шаблона, чей последний релиз сравнивается с .platform.yaml
+      template-url:
+        description: git-адрес шаблона, чьи теги vX.Y.Z сравниваются с .platform.yaml
         type: string
-        default: a1exv1/go-platform-template
+        default: https://github.com/a1exv1/go-platform-template.git
       new-version:
         description: Версия генератора (пока не используется)
         type: string
         default: ""
-      token-source:
-        description: Источник токена; в v0.1 поддерживается только github-token
-        type: string
-        default: github-token
       working-directory:
         description: Каталог сервиса (где лежит .platform.yaml и Taskfile.yml)
         type: string
@@ -47,6 +45,16 @@ on:
         description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
         type: string
         default: github.com
+    outputs:
+      current:
+        description: Версия шаблона в .platform.yaml
+        value: ${{ jobs.upgrade.outputs.current }}
+      latest:
+        description: Наибольший тег vX.Y.Z шаблона (пусто, если тегов нет)
+        value: ${{ jobs.upgrade.outputs.latest }}
+      upgrade:
+        description: true, если latest новее current
+        value: ${{ jobs.upgrade.outputs.upgrade }}
 
 permissions: {}
 
@@ -55,26 +63,20 @@ env:
   TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
   GOTOOLCHAIN: local
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
   upgrade:
     name: upgrade
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    outputs:
+      current: ${{ steps.result.outputs.PLATFORM_CI_TEMPLATE_CURRENT }}
+      latest: ${{ steps.result.outputs.PLATFORM_CI_TEMPLATE_LATEST }}
+      upgrade: ${{ steps.result.outputs.PLATFORM_CI_TEMPLATE_UPGRADE }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     steps:
-      - name: Проверка входов
-        env:
-          TOKEN_SOURCE: ${{ inputs.token-source }}
-        run: |
-          set -euo pipefail
-          if [ "$TOKEN_SOURCE" != github-token ]; then
-            echo "::error title=platform-upgrade::token-source=$TOKEN_SOURCE не поддерживается в v0.1 (только github-token)"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -86,31 +88,15 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
-      - name: Последний релиз шаблона
+      # Приватный шаблон на том же хостинге читается токеном задачи (platform-ci передаёт его git сам).
+      - name: task platform-upgrade
         env:
           GH_TOKEN: ${{ github.token }}
-          TEMPLATE_REPO: ${{ inputs.template-repository }}
-          WORKDIR: ${{ inputs.working-directory }}
-        run: |
-          set -euo pipefail
-          cd "$WORKDIR"
-          # Сначала .platform.yaml: без него ошибка, даже если релизов шаблона нет.
-          task --trusted-hosts "$TRUSTED_HOSTS" platform-upgrade
-          # Ошибка API не должна выглядеть как «релизов нет»: «release not found» — единственное исключение.
-          if ! out=$(gh release view --repo "$TEMPLATE_REPO" --json tagName --jq .tagName 2>&1); then
-            if printf '%s' "$out" | grep -qi 'release not found'; then
-              echo "В $TEMPLATE_REPO нет релизов: upgrade=false"
-              echo "### Обновление шаблона: в $TEMPLATE_REPO нет релизов (upgrade=false)" >>"$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "::error title=platform-upgrade::не удалось получить последний релиз $TEMPLATE_REPO: $out"
-            exit 1
-          fi
-          latest=$out
-          result=$(task --trusted-hosts "$TRUSTED_HOSTS" platform-upgrade LATEST="$latest")
-          echo "$result"
-          if [ "$result" != "${result%upgrade=true}" ]; then
-            current=${result#current=}
-            current=${current%% *}
-            echo "### Доступен шаблон $latest (сейчас $current). \`new upgrade\` ещё не реализован — обновите вручную" >>"$GITHUB_STEP_SUMMARY"
-          fi
+          TEMPLATE_URL: ${{ inputs.template-url }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" platform-upgrade TEMPLATE_URL="$TEMPLATE_URL"
+      - name: platform-upgrade.env в выходы шага
+        id: result
+        run: cat .ci-out/platform-upgrade.env >>"$GITHUB_OUTPUT"
+      - name: Сводка в задачу
+        if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/platform-upgrade.md', inputs.working-directory)) != '' }}
+        run: cat .ci-out/summary/platform-upgrade.md >>"$GITHUB_STEP_SUMMARY"
