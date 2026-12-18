@@ -1,0 +1,5 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Сам ci использует свой пресет с основной ветки (без тега, чтобы не ссылаться на собственный будущий релиз)",
+  "extends": ["local>a1exv1/go-platform-ci//renovate/default"]
+}

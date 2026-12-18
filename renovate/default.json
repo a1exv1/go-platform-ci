@@ -1,0 +1,71 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Общий пресет платформы: версии инструментов, workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z",
+  "extends": ["config:recommended", ":configMigration"],
+  "minimumReleaseAge": "3 days",
+  "customManagers": [
+    {
+      "description": "Версии инструментов в строке вида KEY: \"v1.2.3\" # renovate: datasource=<...> depName=<...> (Taskfile, workflows); для datasource=docker значение — образ:тег, версией считается тег",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^taskfiles/.+\\.ya?ml$/",
+        "/^\\.github/workflows/.+\\.ya?ml$/",
+        "/^Taskfile\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*[\\w-]+\\s*[:=]\\s*[\"']?(?<currentValue>[^\"'\\s#:]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>[\\w-]+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>[\\w-]+))?",
+        "(?:^|\\n)[ \\t]*[\\w-]+\\s*[:=]\\s*[\"']?[^\"'\\s#]*:(?<currentValue>[^\"'\\s#:/]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>docker)\\s+depName=(?<depName>\\S+)"
+      ]
+    },
+    {
+      "description": "Версия ci в include удалённого Taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/<файл>.yml?ref=vX.Y.Z",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Taskfile\\.ya?ml$/"],
+      "matchStrings": [
+        "https://github\\.com/(?<depName>a1exv1/go-platform-ci)\\.git//[\\w./-]+\\?ref=(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depTypeTemplate": "taskfile"
+    },
+    {
+      "description": "Тег пресета ci в renovate.json: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)renovate\\.json5?$/",
+        "/(^|/)\\.renovaterc(\\.json5?)?$/"
+      ],
+      "matchStrings": [
+        "(?:github|local)>(?<depName>a1exv1/go-platform-ci)(?://[\\w./-]+)?#(?<currentValue>v\\d+\\.\\d+\\.\\d+[^\"'\\s]*)"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depTypeTemplate": "renovate-preset"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Тулчейн Go: только патчи, одной группой. Минор вручную (матрица N и N-1), мажор — по согласованию в Dependency Dashboard",
+      "matchDatasources": ["golang-version"],
+      "groupName": "go toolchain"
+    },
+    {
+      "matchDatasources": ["golang-version"],
+      "matchUpdateTypes": ["minor"],
+      "enabled": false
+    },
+    {
+      "matchDatasources": ["golang-version"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "golangci-lint: бинарник из Taskfile и action обновляются вместе",
+      "matchPackageNames": ["golangci/golangci-lint", "golangci/golangci-lint-action"],
+      "groupName": "golangci-lint"
+    },
+    {
+      "description": "ci: вызовы workflow, ?ref= в Taskfile и тег пресета — одним обновлением",
+      "matchPackageNames": ["a1exv1/go-platform-ci"],
+      "groupName": "go-platform-ci"
+    }
+  ]
+}

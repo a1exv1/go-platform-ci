@@ -1,0 +1,11 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Сервисы платформы: как default, но модули платформы не обновляются отдельно (идут с релизом шаблона)",
+  "extends": ["./default"],
+  "packageRules": [
+    {
+      "matchPackageNames": ["github.com/a1exv1/go-platform-*"],
+      "enabled": false
+    }
+  ]
+}
