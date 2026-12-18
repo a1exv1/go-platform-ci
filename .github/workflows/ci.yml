@@ -163,7 +163,8 @@ jobs:
         env:
           VERSION: ${{ needs.fixture-service.outputs.version }}
           IMAGE: ${{ needs.fixture-service.outputs.image }}
-          PUBLISHED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # То же правило публикации, что в go-service.yml (publish: true по умолчанию).
+          PUBLISHED: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
           UPGRADE: ${{ needs.fixture-upgrade.outputs.upgrade }}
           LATEST: ${{ needs.fixture-upgrade.outputs.latest }}
         run: |
