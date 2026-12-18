@@ -186,6 +186,24 @@ jobs:
           bash .platform-ci/scripts/release-notes.sh "$VERSION" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
           # Тег создаётся вместе с Release на проверенном коммите.
           gh release create "$VERSION" --target "$SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          # Контроль: тег указывает на проверенный коммит. Если тег появился между проверкой
+          # и созданием Release (вручную или чужим процессом), Release висит на чужом коммите.
+          # Аннотированный тег разыменовывается до коммита.
+          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$VERSION" --jq '.object.type + " " + .object.sha') || {
+            echo "::error title=release::Release $VERSION создан, но тег не удалось прочитать через API; проверьте вручную, что $VERSION указывает на $SHA"
+            exit 1
+          }
+          tag_sha=${ref#* }
+          if [ "${ref%% *}" = tag ]; then
+            tag_sha=$(gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq .object.sha) || {
+              echo "::error title=release::не удалось разыменовать аннотированный тег $VERSION; проверьте вручную, что он указывает на $SHA"
+              exit 1
+            }
+          fi
+          if [ "$tag_sha" != "$SHA" ]; then
+            echo "::error title=release::тег $VERSION указывает на $tag_sha, а не на проверенный $SHA: Release $VERSION создан на чужом теге. Нужны ручные действия: удалите Release (тег, уже попавший в proxy.golang.org, не переиспользуйте) и выпустите следующую версию"
+            exit 1
+          fi
           echo "### Выпущен $VERSION ($SHA)" >>"$GITHUB_STEP_SUMMARY"
       - name: Запуск workflow на теге
         if: inputs.dispatch-workflow != ''
