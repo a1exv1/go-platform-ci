@@ -18,9 +18,11 @@ jobs:
     uses: ./.github/workflows/release.yml
     permissions:
       contents: write
-      # read — результат CI на коммите; write нужен вложенной задаче publish (запуск по тегу,
-      # вход dispatch-workflow). ci не передаёт его: образа у репозитория нет.
+      # read — результат CI на коммите; write — задаче publish для запуска ci.yml на теге.
       actions: write
     with:
       version: ${{ inputs.version }}
       ci-workflow: ci.yml
+      # ci.yml на теге проверяет путь публикации образа по тегу, как у сервиса:
+      # фикстура публикуется в ghcr.io/a1exv1/go-platform-ci/fixture-service:vX.Y.Z.
+      dispatch-workflow: ci.yml
