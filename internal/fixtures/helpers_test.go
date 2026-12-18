@@ -27,7 +27,10 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) (s
 	t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), append([]string{"GOTOOLCHAIN=local"}, env...)...)
+	// Окружение CI раннера сбрасывается: задачи фикстур ведут себя как локальный запуск (cienv: local),
+	// иначе на GitHub меняются версия и репозиторий образа и база proto-breaking.
+	base := []string{"GOTOOLCHAIN=local", "GITHUB_ACTIONS=", "GITLAB_CI="}
+	cmd.Env = append(os.Environ(), append(base, env...)...)
 	var b bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &b, &b
 	err := cmd.Run()
@@ -66,13 +69,13 @@ func makeCopy(t *testing.T, name string) string {
 	root := repoRoot(t)
 	src := filepath.Join(root, "tests", name)
 	dst := t.TempDir()
-	skip := map[string]bool{"report.xml": true, "coverage.out": true, ".golangci.yml": true}
+	skip := map[string]bool{".golangci.yml": true}
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		rel, _ := filepath.Rel(src, p)
-		if rel == ".bin" {
+		if rel == ".bin" || rel == ".ci-out" {
 			return filepath.SkipDir
 		}
 		if skip[rel] {
@@ -151,4 +154,36 @@ func expect(t *testing.T, ok bool, out string, err error) {
 		}
 		t.Fatalf("ожидалась %s, получено err=%v\n%s", want, err, tail(out, 20))
 	}
+}
+
+func lookPath(t *testing.T, name string) string {
+	t.Helper()
+	p, err := exec.LookPath(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// nestedCopy — копия фикстуры в подкаталоге rel нового git-репозитория (модуль не в корне, как
+// фикстуры самого ci): проверка путей отчётов от корня репозитория.
+func nestedCopy(t *testing.T, name, rel string) string {
+	t.Helper()
+	c := makeCopy(t, name)
+	if err := os.RemoveAll(filepath.Join(c, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	dst := filepath.Join(repo, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(c, dst); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, repo, nil, "git", "init", "-q"); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	gitCommit(t, repo, "init")
+	return dst
 }

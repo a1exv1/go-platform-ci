@@ -105,6 +105,7 @@ func TestReleaseCheckBadInput(t *testing.T) {
 		args []string
 	}{
 		{"нет --version", []string{"release-check", "--tags-file", filepath.Join(d, "tags.txt")}},
+		{"--ci-workflow без --branch", releaseArgs(d, "--ci-workflow", "ci.yml")},
 		{"нет файла CHANGELOG", releaseArgs(d, "--changelog", filepath.Join(d, "missing.md"))},
 		{"нет файла тегов", releaseArgs(d, "--tags-file", filepath.Join(d, "missing.txt"))},
 		{"дата не YYYY-MM-DD", releaseArgs(d, "--today", "18.12.2026")},

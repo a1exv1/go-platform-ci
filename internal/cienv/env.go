@@ -25,6 +25,9 @@ type Env struct {
 	IsPR bool
 	// BaseBranch — целевая ветка PR/MR.
 	BaseBranch string
+	// RegistryImage — репозиторий образа проекта во встроенном реестре хостинга: ghcr.io/<owner>/<repo>
+	// строчными на GitHub, CI_REGISTRY_IMAGE на GitLab; вне CI пусто.
+	RegistryImage string
 }
 
 // Detect читает окружение через getenv. Переменные — из документации GitHub
@@ -37,6 +40,9 @@ func Detect(getenv func(string) string) Env {
 			ServerURL:  getenv("GITHUB_SERVER_URL"),
 			Repository: getenv("GITHUB_REPOSITORY"),
 			SHA:        getenv("GITHUB_SHA"),
+		}
+		if e.Repository != "" {
+			e.RegistryImage = "ghcr.io/" + strings.ToLower(e.Repository)
 		}
 		name := getenv("GITHUB_REF_NAME")
 		switch getenv("GITHUB_REF_TYPE") {
@@ -60,6 +66,8 @@ func Detect(getenv func(string) string) Env {
 			Branch:     getenv("CI_COMMIT_BRANCH"),
 			Tag:        getenv("CI_COMMIT_TAG"),
 			SHA:        getenv("CI_COMMIT_SHA"),
+
+			RegistryImage: getenv("CI_REGISTRY_IMAGE"),
 		}
 		if getenv("CI_MERGE_REQUEST_IID") != "" {
 			e.IsPR = true
@@ -91,5 +99,28 @@ func (e Env) Lines() []string {
 		"PLATFORM_CI_SHA=" + e.SHA,
 		"PLATFORM_CI_IS_PR=" + strconv.FormatBool(e.IsPR),
 		"PLATFORM_CI_BASE_BRANCH=" + e.BaseBranch,
+		"PLATFORM_CI_REGISTRY_IMAGE=" + e.RegistryImage,
 	}
+}
+
+// NoticeLine — строка аннотации-уведомления в формате CI или "" (см. ErrorLine).
+func (e Env) NoticeLine(title, msg string) string {
+	l := e.ErrorLine(title, msg)
+	if l == "" {
+		return ""
+	}
+	return "::notice" + strings.TrimPrefix(l, "::error")
+}
+
+// ErrorLine — строка аннотации ошибки в формате CI или "", если у CI нет такого формата.
+// Единственное место, где platform-ci знает формат сообщений конкретного CI (кроме Detect):
+// GitHub — workflow command «::error title=…::…» (% \r \n экранируются, документация GitHub
+// «Workflow commands»); GitLab и локальный запуск — без аннотаций.
+func (e Env) ErrorLine(title, msg string) string {
+	if e.Host != "github" {
+		return ""
+	}
+	esc := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	prop := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C")
+	return "::error title=" + prop.Replace(title) + "::" + esc.Replace(msg)
 }

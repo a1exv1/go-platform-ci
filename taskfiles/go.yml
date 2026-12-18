@@ -84,17 +84,36 @@ tasks:
 
   release-check:
     desc: >-
-      Проверка перед выпуском: CHANGELOG, теги, модуль в proxy.golang.org по SHA коммита.
-      Переменные: VERSION, TAGS_FILE (обязательны), SHA, REPO_URL, RELEASE_PROXY_CHECK (true/false)
+      Проверка перед выпуском: CHANGELOG, теги (git ls-remote), ветка BRANCH не ушла вперёд, CI на коммите
+      (CI_WORKFLOW), модуль в proxy.golang.org по SHA. Переменные: VERSION (обязательна), BRANCH (main),
+      CI_WORKFLOW (пусто — без проверки CI), SHA, REPO_URL, TAGS_FILE, RELEASE_PROXY_CHECK (true/false)
     deps: [ci-install]
     requires:
-      vars: [VERSION, TAGS_FILE]
+      vars: [VERSION]
     vars:
+      BRANCH: '{{default "main" .BRANCH}}'
+      CI_WORKFLOW: '{{default "" .CI_WORKFLOW}}'
       RELEASE_PROXY_CHECK: '{{default "true" .RELEASE_PROXY_CHECK}}'
     cmds:
       - >-
-        .bin/platform-ci release-check --version {{shellQuote .VERSION}} --tags-file {{shellQuote .TAGS_FILE}}
+        .bin/platform-ci release-check --version {{shellQuote .VERSION}} --branch {{shellQuote .BRANCH}}
         --proxy-check={{shellQuote .RELEASE_PROXY_CHECK}}
+        {{if .CI_WORKFLOW}}--ci-workflow {{shellQuote .CI_WORKFLOW}}{{end}}
+        {{if .TAGS_FILE}}--tags-file {{shellQuote .TAGS_FILE}}{{end}}
+        {{if .SHA}}--sha {{shellQuote .SHA}}{{end}} {{if .REPO_URL}}--repo-url {{shellQuote .REPO_URL}}{{end}}
+
+  release-publish:
+    desc: >-
+      Тег и релиз на хостинге после повторной проверки тегов и CHANGELOG; .ci-out/summary/release.md.
+      Переменные: VERSION (обязательна), DRY_RUN (true — только показать), SHA, REPO_URL
+    deps: [ci-install]
+    requires:
+      vars: [VERSION]
+    vars:
+      DRY_RUN: '{{default "false" .DRY_RUN}}'
+    cmds:
+      - >-
+        .bin/platform-ci release-publish --version {{shellQuote .VERSION}} --dry-run={{shellQuote .DRY_RUN}}
         {{if .SHA}}--sha {{shellQuote .SHA}}{{end}} {{if .REPO_URL}}--repo-url {{shellQuote .REPO_URL}}{{end}}
 
   release-notes:
@@ -107,26 +126,71 @@ tasks:
       - .bin/platform-ci release-notes --version {{shellQuote .VERSION}}
 
   lint:
-    desc: golangci-lint run ./... с собранным .golangci.yml; LINT_ARGS дописываются к команде
+    desc: >-
+      golangci-lint run ./... с собранным .golangci.yml: текст в stdout, .ci-out/lint.sarif и
+      .ci-out/lint.codeclimate.json (пути от корня репозитория); LINT_ARGS дописываются к команде
     deps: [lint-install, lint-config]
+    vars:
+      # Путь модуля от корня репозитория: SARIF и Code Climate сопоставляются с файлами репозитория.
+      GIT_PREFIX:
+        sh: git rev-parse --show-prefix 2>/dev/null || true
     cmds:
-      - .bin/golangci-lint run ./... {{.LINT_ARGS}}
+      - rm -f .ci-out/lint.sarif .ci-out/lint.codeclimate.json
+      - mkdir -p .ci-out
+      - >-
+        .bin/golangci-lint run ./... --output.text.path=stdout --output.sarif.path=.ci-out/lint.sarif
+        --output.code-climate.path=.ci-out/lint.codeclimate.json {{if .GIT_PREFIX}}--path-prefix={{shellQuote .GIT_PREFIX}}{{end}} {{.LINT_ARGS}}
 
   test:
-    desc: Юнит-тесты с -race, report.xml (JUnit) и coverage.out
+    desc: >-
+      Юнит-тесты с -race: .ci-out/junit.xml, coverage.out, coverage.xml (Cobertura), summary/test.md и строка total:.
+      TEST_TITLE — заголовок сводки
+    deps: [ci-install]
+    vars:
+      TEST_TITLE: '{{default "test" .TEST_TITLE}}'
+      REPORT: >-
+        .bin/platform-ci test-report --junit .ci-out/junit.xml --coverage .ci-out/coverage.out
+        --cobertura .ci-out/coverage.xml --summary .ci-out/summary/test.md --title {{shellQuote .TEST_TITLE}}
     cmds:
-      - go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname --junitfile report.xml -- -race -count=1 -coverprofile=coverage.out ./...
-      - go tool cover -func=coverage.out | grep '^total:'
+      - rm -f .ci-out/junit.xml .ci-out/coverage.out .ci-out/coverage.xml .ci-out/summary/test.md
+      - mkdir -p .ci-out
+      # Отчёт при упавших тестах пишет defer (код тестов не маскируется), при успешных — обычная команда:
+      # сбой самого отчёта тогда роняет задачу, а не теряется в defer.
+      - defer: '{{if .EXIT_CODE}}{{.REPORT}} --exit-code {{.EXIT_CODE}}{{end}}'
+      - go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname --junitfile .ci-out/junit.xml -- -race -count=1 -coverprofile=.ci-out/coverage.out ./...
+      - '{{.REPORT}} --exit-code 0'
 
   test-integration:
-    desc: Интеграционные тесты (тег integration)
+    desc: >-
+      Интеграционные тесты (тег integration): .ci-out/junit-integration.xml и summary/test-integration.md;
+      без *_integration_test.go — сводка «пропущено» и код 0 без запуска go
+    vars:
+      HAS:
+        sh: >-
+          find . \( -name .go -o -name .git -o -name vendor -o -name node_modules \) -prune -o -type f
+          -name '*_integration_test.go' -print | head -n 1
+      REPORT: >-
+        .bin/platform-ci test-report --junit .ci-out/junit-integration.xml
+        --summary .ci-out/summary/test-integration.md --title test-integration
     cmds:
-      - go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname -- -race -count=1 -tags integration ./...
+      - rm -f .ci-out/junit-integration.xml .ci-out/summary/test-integration.md
+      - mkdir -p .ci-out/summary
+      - cmd: |
+          printf '### test-integration: пропущено\n\nНет *_integration_test.go.\n' >.ci-out/summary/test-integration.md
+        if: '[ -z {{shellQuote .HAS}} ]'
+      # CLI и go — только если тесты есть.
+      - task: ci-install
+        if: '[ -n {{shellQuote .HAS}} ]'
+      - defer: '{{if and .HAS .EXIT_CODE}}{{.REPORT}} --exit-code {{.EXIT_CODE}}{{end}}'
+      - cmd: go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname --junitfile .ci-out/junit-integration.xml -- -race -count=1 -tags integration ./...
+        if: '[ -n {{shellQuote .HAS}} ]'
+      - cmd: '{{.REPORT}} --exit-code 0'
+        if: '[ -n {{shellQuote .HAS}} ]'
 
   cover:
-    desc: Покрытие по функциям (нужен coverage.out от задачи test)
+    desc: Покрытие по функциям (нужен .ci-out/coverage.out от задачи test)
     cmds:
-      - go tool cover -func=coverage.out
+      - go tool cover -func=.ci-out/coverage.out
 
   vuln:
     desc: Уязвимости в достижимом коде (код 3 при находке); tools/go.mod, если есть
@@ -172,12 +236,16 @@ tasks:
         if [ -f tools/go.mod ]; then (cd tools && go list -m -u all | grep '\[' || true); fi
 
   has-integration:
-    desc: Печатает true/false по наличию *_integration_test.go (всегда код 0)
+    desc: >-
+      Печатает true/false — есть ли *_integration_test.go — и пишет .ci-out/integration.env
+      (PLATFORM_CI_HAS_INTEGRATION); без Go и CLI, код всегда 0
     silent: true
     cmds:
       - |
+        has=false
         if [ -n "$(find . \( -name .go -o -name .git -o -name vendor -o -name node_modules \) -prune -o -type f -name '*_integration_test.go' -print -quit)" ]; then
-          echo true
-        else
-          echo false
+          has=true
         fi
+        mkdir -p .ci-out
+        printf 'PLATFORM_CI_HAS_INTEGRATION=%s\n' "$has" >.ci-out/integration.env
+        echo "$has"

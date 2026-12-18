@@ -6,7 +6,7 @@
 - эталонная конфигурация golangci-lint в двух слоях — Go-пакет `golangci/` со встроенными YAML;
 - общие пресеты Renovate (`renovate/`);
 - адаптер GitHub Actions — переиспользуемые workflows (`.github/workflows/`);
-- фикстуры (`tests/`), интеграционные тесты на них (`internal/fixtures/`) и проверки workflows (`scripts/test/`).
+- фикстуры (`tests/`), интеграционные тесты на них (`internal/fixtures/`) и тест тонкости с проверками workflows (`internal/workflows/`).
 
 GitLab — не хостинг этого репозитория, а цель платформы: проекты на ней могут жить в GitLab. Поэтому логика — в CLI и Taskfile, CLI понимает окружение и адреса обоих хостингов, а workflows GitHub только организуют задачи (ADR 0009 шаблона).
 
@@ -17,7 +17,8 @@ GitLab — не хостинг этого репозитория, а цель п
 1. [docs/superpowers/specs/2026-12-18-ci-design.md](docs/superpowers/specs/2026-12-18-ci-design.md) — спецификация этого репозитория.
 2. [docs/adr/0001-verified-stack.md](docs/adr/0001-verified-stack.md) — проверенный стек и версии инструментов.
 3. [docs/adr/0003-cli-delivery.md](docs/adr/0003-cli-delivery.md) — CLI `platform-ci`: доставка, версия, проверка прокси, решения v0.2.
-4. Документы шаблона (источник — репозиторий `go-platform-template`, копий здесь нет): [conventions.md](https://github.com/a1exv1/go-platform-template/blob/main/docs/platform/conventions.md), ADR [0007](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0007-contracts-vs-golden-path.md) (контракты и золотой путь), [0008](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0008-library-delivery.md) (доставка библиотек), [0009](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0009-ci-portable-layers.md) (переносимые слои CI). При расхождении с ними по устройству `ci` верны спецификации и ADR этого репозитория.
+4. [docs/adr/0004-ci-out-contract.md](docs/adr/0004-ci-out-contract.md) — контракт `.ci-out/`, операции хостинга в CLI, тонкий адаптер и тест тонкости (v0.3).
+5. Документы шаблона (источник — репозиторий `go-platform-template`, копий здесь нет): [conventions.md](https://github.com/a1exv1/go-platform-template/blob/main/docs/platform/conventions.md), ADR [0007](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0007-contracts-vs-golden-path.md) (контракты и золотой путь), [0008](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0008-library-delivery.md) (доставка библиотек), [0009](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0009-ci-portable-layers.md) (переносимые слои CI). При расхождении с ними по устройству `ci` верны спецификации и ADR этого репозитория.
 
 ## Правила работы
 

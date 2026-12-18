@@ -10,15 +10,19 @@ import (
 	"time"
 
 	"github.com/a1exv1/go-platform-ci/internal/cienv"
+	"github.com/a1exv1/go-platform-ci/internal/forge"
+	"github.com/a1exv1/go-platform-ci/internal/gitremote"
 	"github.com/a1exv1/go-platform-ci/internal/gomod"
 	"github.com/a1exv1/go-platform-ci/internal/release"
 )
 
-// download и goEnv подменяются в тестах.
+// Подменяются в тестах.
 var (
 	download = release.Download
 	goEnv    = readGoEnv
 	gitHead  = readGitHead
+	gitRun   = gitremote.Git
+	newForge = forge.New
 )
 
 // readGitHead — SHA HEAD рабочей копии или "", если это не git.
@@ -68,57 +72,113 @@ func runReleaseNotes(_ context.Context, args []string, env Env) int {
 }
 
 func runReleaseCheck(ctx context.Context, args []string, env Env) int {
+	const cmd = "release-check"
 	ci := cienv.Detect(env.Getenv)
-	fs := newFlags("release-check", env.Stderr)
+	fs := newFlags(cmd, env.Stderr)
 	version := fs.String("version", "", "выпускаемая версия vX.Y.Z (обязательно)")
 	changelog := fs.String("changelog", "CHANGELOG.md", "путь к CHANGELOG")
 	today := fs.String("today", time.Now().UTC().Format(time.DateOnly), "дата выпуска YYYY-MM-DD (UTC)")
-	tagsFile := fs.String("tags-file", "", "файл существующих тегов, по одному на строку (обязательно)")
-	repoURL := fs.String("repo-url", ci.RepoURL(), "адрес репозитория для подсказок (по умолчанию из окружения CI)")
+	tagsFile := fs.String("tags-file", "", "файл существующих тегов, по одному на строку; пусто — git ls-remote по --repo-url")
+	repoURL := fs.String("repo-url", ci.RepoURL(), "адрес репозитория (по умолчанию из окружения CI, вне CI — git remote origin)")
 	sha := fs.String("sha", ci.SHA, "проверяемый коммит (по умолчанию из окружения CI, вне CI — HEAD рабочей копии)")
+	branch := fs.String("branch", "", "ветка выпуска: запуск на ней (в CI) и её SHA на сервере равен --sha; пусто — не проверять")
+	ciWorkflow := fs.String("ci-workflow", "", "файл workflow CI, чей последний запуск по push в --branch на коммите успешен; пусто — не проверять")
 	proxyCheck := fs.Bool("proxy-check", true, "проверить, что proxy.golang.org отдаёт модуль по SHA")
 	goMod := fs.String("go-mod", "go.mod", "go.mod модуля")
+	var fo forgeFlags
+	fo.register(fs)
 	if !parse(fs, args, env.Stderr) {
 		return 2
 	}
 	if !flagSet(fs, "version") {
-		fmt.Fprintln(env.Stderr, "release-check: укажите --version")
+		fail(env, cmd, "укажите --version")
 		return 2
 	}
-	if *tagsFile == "" {
-		fmt.Fprintln(env.Stderr, "release-check: укажите --tags-file")
+	if *ciWorkflow != "" && *branch == "" {
+		fail(env, cmd, "--ci-workflow требует --branch")
 		return 2
 	}
-	cl, ok := readFile("release-check", *changelog, env.Stderr)
+	cl, ok := readFile(cmd, *changelog, env.Stderr)
 	if !ok {
 		return 2
 	}
-	tags, ok := readFile("release-check", *tagsFile, env.Stderr)
-	if !ok {
-		return 2
+	if *sha == "" {
+		*sha = gitHead(ctx)
+	}
+	remote := ""
+	if *tagsFile == "" || *branch != "" {
+		if remote = remoteURL(ctx, *repoURL); remote == "" {
+			fail(env, cmd, "не задан адрес репозитория: укажите --repo-url (или --tags-file)")
+			return 2
+		}
+	}
+	tags, code := loadTags(ctx, env, cmd, ci, *tagsFile, remote)
+	if code != 0 {
+		return code
 	}
 	problems, err := release.Check(release.CheckOptions{
-		Version: *version, Today: *today, Changelog: cl, Tags: strings.Split(string(tags), "\n"), RepoURL: *repoURL,
+		Version: *version, Today: *today, Changelog: cl, Tags: tags, RepoURL: hintURL(*repoURL, remote),
 	})
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "release-check: %v\n", err)
+		fail(env, cmd, "%v", err)
 		return 2
 	}
+
+	if *branch != "" {
+		if *sha == "" {
+			fail(env, cmd, "для проверки ветки укажите --sha (нет ни окружения CI, ни git)")
+			return 2
+		}
+		if ci.Host != "local" && (ci.Tag != "" || ci.IsPR || ci.Branch != *branch) {
+			problems = append(problems, fmt.Sprintf("выпуск запускается только на ветке %s, а запущен на %s", *branch, describeRef(ci)))
+		}
+		r := gitremote.Remote{URL: remote, Auth: gitremote.Auth(ci, env.Getenv, remote), Run: gitRun}
+		head, found, err := r.Commit(ctx, "refs/heads/"+*branch)
+		switch {
+		case err != nil:
+			fail(env, cmd, "не удалось получить SHA ветки %s: %v", *branch, err)
+			return 1
+		case !found:
+			problems = append(problems, fmt.Sprintf("ветки %s нет в %s", *branch, remote))
+		case head != *sha:
+			problems = append(problems, fmt.Sprintf("%s ушла вперёд: проверяется %s, а %s сейчас %s; запустите выпуск заново", *branch, *sha, *branch, head))
+		}
+	}
+
+	if *ciWorkflow != "" {
+		f, err := newForge(ci, env.Getenv, fo.options())
+		if err != nil {
+			fail(env, cmd, "%v", err)
+			return 2
+		}
+		st, err := f.CIStatus(ctx, *sha, *branch, *ciWorkflow)
+		switch {
+		case err != nil:
+			fail(env, cmd, "не удалось получить статус CI %s: %v", *ciWorkflow, err)
+			return 1
+		case st.State == forge.StateNone:
+			problems = append(problems, fmt.Sprintf("нет запуска %s по push в %s на %s: дождитесь CI и запустите выпуск заново", *ciWorkflow, *branch, *sha))
+		case st.State == forge.StatePending:
+			problems = append(problems, fmt.Sprintf("последний запуск %s на %s ещё не завершён (%s): дождитесь CI и запустите выпуск заново", *ciWorkflow, *sha, st.URL))
+		case st.State != forge.StateSuccess:
+			problems = append(problems, fmt.Sprintf("последний запуск %s на %s завершился неуспешно: %s", *ciWorkflow, *sha, st.URL))
+		default:
+			fmt.Fprintf(env.Stdout, "%s: CI %s на %s успешен (%s)\n", cmd, *ciWorkflow, *sha, st.URL)
+		}
+	}
+
 	if *proxyCheck {
-		gm, ok := readFile("release-check", *goMod, env.Stderr)
+		gm, ok := readFile(cmd, *goMod, env.Stderr)
 		if !ok {
 			return 2
 		}
 		module, err := gomod.ModulePath(gm)
 		if err != nil {
-			fmt.Fprintf(env.Stderr, "release-check: %s: %v\n", *goMod, err)
+			fail(env, cmd, "%s: %v", *goMod, err)
 			return 2
 		}
 		if *sha == "" {
-			*sha = gitHead(ctx)
-		}
-		if *sha == "" {
-			fmt.Fprintln(env.Stderr, "release-check: для проверки прокси укажите --sha (нет ни окружения CI, ни git)")
+			fail(env, cmd, "для проверки прокси укажите --sha (нет ни окружения CI, ни git)")
 			return 2
 		}
 		fromGo := goEnv(ctx)
@@ -131,15 +191,71 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 		skipped, err := release.ProxyCheck(ctx, module, *sha, private, download)
 		switch {
 		case skipped:
-			fmt.Fprintf(env.Stdout, "release-check: %s под GOPRIVATE/GONOPROXY/GONOSUMDB, проверка прокси пропущена\n", module)
+			fmt.Fprintf(env.Stdout, "%s: %s под GOPRIVATE/GONOPROXY/GONOSUMDB, проверка прокси пропущена\n", cmd, module)
 		case err != nil:
 			problems = append(problems, err.Error())
 		}
 	}
 	if len(problems) > 0 {
-		fmt.Fprintf(env.Stderr, "release-check: %s нельзя выпускать:\n- %s\n", *version, strings.Join(problems, "\n- "))
+		fail(env, cmd, "%s нельзя выпускать:\n- %s", *version, strings.Join(problems, "\n- "))
 		return 1
 	}
-	fmt.Fprintf(env.Stdout, "release-check: %s можно выпускать\n", *version)
+	fmt.Fprintf(env.Stdout, "%s: %s можно выпускать\n", cmd, *version)
 	return 0
+}
+
+// describeRef — где запущен CI, для сообщения об ошибке.
+func describeRef(ci cienv.Env) string {
+	switch {
+	case ci.Tag != "":
+		return "теге " + ci.Tag
+	case ci.IsPR:
+		return "PR/MR из " + ci.Branch
+	case ci.Branch != "":
+		return "ветке " + ci.Branch
+	default:
+		return "неизвестной ссылке"
+	}
+}
+
+// loadTags — теги из файла или через git ls-remote по адресу remote.
+func loadTags(ctx context.Context, env Env, cmd string, ci cienv.Env, tagsFile, remote string) ([]string, int) {
+	if tagsFile != "" {
+		b, ok := readFile(cmd, tagsFile, env.Stderr)
+		if !ok {
+			return nil, 2
+		}
+		return strings.Split(string(b), "\n"), 0
+	}
+	r := gitremote.Remote{URL: remote, Auth: gitremote.Auth(ci, env.Getenv, remote), Run: gitRun}
+	tags, err := r.Tags(ctx)
+	if err != nil {
+		fail(env, cmd, "не удалось получить теги %s: %v", remote, err)
+		return nil, 1
+	}
+	return tags, 0
+}
+
+// remoteURL — адрес для git ls-remote: --repo-url или, вне CI, адрес origin рабочей копии.
+func remoteURL(ctx context.Context, repoURL string) string {
+	if repoURL != "" {
+		return repoURL
+	}
+	out, err := gitRun(ctx, nil, "remote", "get-url", "origin")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// hintURL — адрес для подсказок CHANGELOG: https-адрес без .git.
+func hintURL(repoURL, remote string) string {
+	u := repoURL
+	if u == "" {
+		u = remote
+	}
+	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+		return ""
+	}
+	return strings.TrimSuffix(u, ".git")
 }
