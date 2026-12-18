@@ -27,7 +27,7 @@ on:
       task-version:
         description: Версия Task
         type: string
-        default: "3.55.0"
+        default: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
       main-package:
         description: Главный пакет образа, например ./cmd/app (пусто — единственный каталог в ./cmd/)
         type: string

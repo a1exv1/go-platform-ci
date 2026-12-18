@@ -56,8 +56,9 @@ jobs:
     uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.1.0
 YML
 
-# Настоящий go-library.yml: версии Go в env и закреплённые по SHA actions.
-cp "$root/.github/workflows/go-library.yml" "$repo/.github/workflows/"
+# Настоящие go-library.yml и go-service.yml: версии Go в env, версия Task во входе task-version
+# и закреплённые по SHA actions.
+cp "$root/.github/workflows/go-library.yml" "$root/.github/workflows/go-service.yml" "$repo/.github/workflows/"
 
 # Тег пресета: не в корне, чтобы Renovate не пытался разрешить его как конфиг тестового репозитория.
 cat > "$repo/docs/fixture/renovate.json" <<'JSON'
@@ -121,6 +122,11 @@ else
   has github-actions $gl actions/checkout v7.0.1 github-tags
   has github-actions $gl actions/setup-go v7.1.0 github-tags
   has github-actions $gl github/codeql-action v4.39.7 github-tags
+  # Версия Task по умолчанию во входе task-version (значение без v, как ждёт setup-task).
+  tv() { sed -n '/^      task-version:/,/default:/s/^ *default: "\([^"]*\)".*/\1/p' "$root/$1"; }
+  has regex $gl go-task/task "$(tv $gl)" github-releases
+  gs=.github/workflows/go-service.yml
+  has regex $gs go-task/task "$(tv $gs)" github-releases
   # Закреплённые actions извлекаются вместе с digest (SHA из uses:).
   nodigest=$(printf '%s' "$deps" | jq -r --arg f "$gl" '
     .["github-actions"][]? | select(.packageFile == $f) | .deps[]?
@@ -145,6 +151,22 @@ fi
 # 3. Группа go-platform-ci: правило пресета действует на все три источника.
 rule=$(jq -c '[.packageRules[] | select(.groupName == "go-platform-ci")] | length' "$root/renovate/default.json")
 if [ "$rule" = 1 ]; then pass "в default.json одно правило группы go-platform-ci"; else fail "правил группы go-platform-ci: $rule"; fi
+
+# 4. Статические проверки правил пресета default.
+# check <описание> <jq-выражение, дающее true>
+check() {
+  if [ "$(jq -r "$2" "$root/renovate/default.json")" = true ]; then pass "$1"; else fail "$1"; fi
+}
+golang='[.packageRules[] | select(.matchDatasources == ["golang-version"])]'
+check "golang-version: патчи отделены от минора (separateMinorPatch)" \
+  "$golang | any(.separateMinorPatch == true and (has(\"matchUpdateTypes\") | not))"
+check "golang-version: минор выключен" \
+  "$golang | any(.matchUpdateTypes == [\"minor\"] and .enabled == false)"
+check "мажоры всех зависимостей — через Dependency Dashboard" \
+  '.packageRules | any((has("matchDatasources") or has("matchPackageNames") | not) and .matchUpdateTypes == ["major"] and .dependencyDashboardApproval == true)'
+check "postUpdateOptions содержит gomodTidy" '.postUpdateOptions | index("gomodTidy") != null'
+check "go-task/task: версия из тега без префикса v (extractVersion)" \
+  '.packageRules | any(.matchPackageNames == ["go-task/task"] and .extractVersion == "^v(?<version>\\d+\\.\\d+\\.\\d+)$")'
 
 if [ "$fails" -gt 0 ]; then echo "провалено: $fails"; exit 1; fi
 echo "OK"

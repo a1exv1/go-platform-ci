@@ -3,6 +3,7 @@
   "description": "Общий пресет платформы: версии инструментов, workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z",
   "extends": ["config:recommended", ":configMigration"],
   "minimumReleaseAge": "3 days",
+  "postUpdateOptions": ["gomodTidy"],
   "customManagers": [
     {
       "description": "Версии инструментов в строке вида KEY: \"v1.2.3\" # renovate: datasource=<...> depName=<...> (Taskfile, workflows); для datasource=docker значение — образ:тег, версией считается тег",
@@ -43,8 +44,14 @@
   ],
   "packageRules": [
     {
-      "description": "Тулчейн Go: только патчи, одной группой. Минор вручную (матрица N и N-1), мажор — по согласованию в Dependency Dashboard",
+      "description": "Мажорные обновления любых зависимостей — только после одобрения в Dependency Dashboard",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Тулчейн Go: только патчи, одной группой. separateMinorPatch: без него патч входит в минорное обновление и выключается вместе с ним. Минор вручную (матрица N и N-1), мажор — по правилу выше",
       "matchDatasources": ["golang-version"],
+      "separateMinorPatch": true,
       "groupName": "go toolchain"
     },
     {
@@ -53,9 +60,10 @@
       "enabled": false
     },
     {
-      "matchDatasources": ["golang-version"],
-      "matchUpdateTypes": ["major"],
-      "dependencyDashboardApproval": true
+      "description": "Task: теги go-task/task с префиксом v (v3.55.0), а в workflows версия без него (3.55.0)",
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["go-task/task"],
+      "extractVersion": "^v(?<version>\\d+\\.\\d+\\.\\d+)$"
     },
     {
       "description": "golangci-lint: бинарник из Taskfile и action обновляются вместе",
