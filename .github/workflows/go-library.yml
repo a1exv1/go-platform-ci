@@ -23,7 +23,7 @@ on:
       task-version:
         description: Версия Task
         type: string
-        default: "3.55.0"
+        default: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
       schedule-only:
         description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
         type: boolean
