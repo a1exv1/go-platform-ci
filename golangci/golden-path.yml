@@ -1,0 +1,52 @@
+# ---------------------------------------------------------------------------
+# Эталон go-platform-ci, слой «профиль золотого пути»: правила depguard golden-*.
+# Они говорят, чего платформа не поставляет. Проекту вне платформы правило
+# можно отключить в .golangci.local.yml: linters.settings.depguard.rules.<имя>: null.
+# Модули платформы отключать правила не могут.
+# ---------------------------------------------------------------------------
+linters:
+  settings:
+    depguard:
+      rules:
+        golden-di:
+          files:
+            - $all
+          deny:
+            - pkg: github.com/google/wire
+              desc: не нужно и не поставляется в золотом пути — зависимости собираются вручную в main
+            - pkg: go.uber.org/fx
+              desc: не нужно и не поставляется в золотом пути — зависимости собираются вручную в main
+            - pkg: go.uber.org/dig
+              desc: не нужно и не поставляется в золотом пути — зависимости собираются вручную в main
+            - pkg: github.com/samber/do
+              desc: не нужно и не поставляется в золотом пути — зависимости собираются вручную в main
+        golden-config:
+          files:
+            - $all
+          deny:
+            - pkg: github.com/spf13/viper
+              desc: не нужно и не поставляется в золотом пути — конфигурация читается из переменных окружения
+        golden-grpc:
+          files:
+            - $all
+          deny:
+            - pkg: google.golang.org/grpc
+              desc: не нужно и не поставляется в золотом пути — API по HTTP, OTLP по HTTP
+            - pkg: go.opentelemetry.io/contrib/exporters/autoexport
+              desc: не нужно и не поставляется в золотом пути — линкует gRPC-экспортёры
+            - pkg: go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc
+              desc: не нужно и не поставляется в золотом пути — OTLP по HTTP (otlptracehttp)
+            - pkg: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc
+              desc: не нужно и не поставляется в золотом пути — OTLP по HTTP (otlpmetrichttp)
+            - pkg: go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc
+              desc: не нужно и не поставляется в золотом пути — OTLP по HTTP (otlploghttp)
+        golden-logging:
+          files:
+            - $all
+          deny:
+            - pkg: go.uber.org/zap
+              desc: не нужно и не поставляется в золотом пути — логи через log/slog
+            - pkg: github.com/sirupsen/logrus
+              desc: не нужно и не поставляется в золотом пути — логи через log/slog
+            - pkg: github.com/rs/zerolog
+              desc: не нужно и не поставляется в золотом пути — логи через log/slog
