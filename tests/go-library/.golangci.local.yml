@@ -1,5 +1,5 @@
-# Локальная часть конфига golangci-lint фикстуры: дописывается к эталону
-# golangci/base.yml задачей lint-config. Имена правил — с префиксом local-.
+# Локальная часть конфига golangci-lint фикстуры: дописывается к эталону,
+# встроенному в platform-ci, задачей lint-config. Имена правил — с префиксом local-.
 linters:
   settings:
     depguard:

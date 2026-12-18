@@ -2,7 +2,8 @@ version: "3"
 
 # Общие задачи Go для библиотек и сервисов платформы.
 # Подключение: includes: { go: { taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=vX.Y.Z, flatten: true } }.
-# Инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
+# Логика платформы — в CLI platform-ci той же версии (?ref= адреса include), он ставится в ./.bin.
+# Остальные инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
 
 env:
   GOTOOLCHAIN: local
@@ -11,9 +12,43 @@ vars:
   GOTESTSUM_VERSION: "v1.13.0" # renovate: datasource=go depName=gotest.tools/gotestsum
   GOVULNCHECK_VERSION: "v1.11.0" # renovate: datasource=go depName=golang.org/x/vuln
   GOLANGCI_LINT_VERSION: "v2.16.0" # renovate: datasource=github-releases depName=golangci/golangci-lint
-  YQ_VERSION: "v4.55.1" # renovate: datasource=go depName=github.com/mikefarah/yq/v4
 
 tasks:
+  ci-install:
+    desc: >-
+      Ставит platform-ci в ./.bin: при удалённом include — go install версии из ?ref= адреса include,
+      при локальном (фикстуры самого ci) — go build из рабочей копии
+    run: once
+    silent: true
+    vars:
+      # У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
+      CI_REF: '{{if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+    status:
+      # Локальный include и include без ref — всегда в cmds (без ref там ошибка).
+      - '{{if or .TASKFILE_DIR (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
+    cmds:
+      - |
+        set -eu
+        {{if not .TASKFILE_DIR}}
+        if [ -z {{shellQuote .CI_REF}} ]; then
+          echo "ci-install: include общего Taskfile должен быть git-адресом с ?ref=vX.Y.Z, получено: "{{shellQuote .TASKFILE}} >&2
+          exit 1
+        fi
+        {{end}}
+        mkdir -p .bin
+        # Сборка во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
+        tmp=$(mktemp -d "$PWD/.bin/.platform-ci-XXXXXX")
+        trap 'rm -rf "$tmp"' EXIT
+        {{if .TASKFILE_DIR -}}
+        go build -C {{shellQuote .TASKFILE_DIR}}/.. -o "$tmp/platform-ci" ./cmd/platform-ci
+        {{- else -}}
+        GOBIN="$tmp" go install github.com/a1exv1/go-platform-ci/cmd/platform-ci@{{.CI_REF}} || {
+          echo "ci-install: не удалось поставить platform-ci@"{{shellQuote .CI_REF}}" (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
+          exit 1
+        }
+        {{- end}}
+        mv -f "$tmp/platform-ci" .bin/platform-ci
+
   lint-install:
     desc: Ставит golangci-lint {{.GOLANGCI_LINT_VERSION}} в ./.bin официальным скриптом
     status:
@@ -23,98 +58,53 @@ tasks:
       - curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/{{.GOLANGCI_LINT_VERSION}}/install.sh | sh -s -- -b .bin {{.GOLANGCI_LINT_VERSION}}
 
   lint-config:
-    desc: Собирает .golangci.yml из эталона golangci/base.yml и .golangci.local.yml
-    # PLATFORM_TASKFILE подменяет адрес этого Taskfile (по умолчанию {{.TASKFILE}}), например в тестах.
-    silent: true
+    desc: >-
+      Собирает .golangci.yml из эталона, встроенного в platform-ci, и .golangci.local.yml (без сети).
+      Переменные: PLATFORM_MODULE_PREFIX, GOIMPORTS_LOCAL_PREFIX
+    deps: [ci-install]
+    vars:
+      PLATFORM_MODULE_PREFIX: '{{default "github.com/a1exv1/go-platform-" .PLATFORM_MODULE_PREFIX}}'
+      GOIMPORTS_LOCAL_PREFIX: '{{default "" .GOIMPORTS_LOCAL_PREFIX}}'
     cmds:
-      - |
-        set -eu
-        # >>> golangci-base-url
-        golangci_base_url() {
-          in=$1
-          case "$in" in
-          *://* | git@*) ;;
-          *)
-            # Локальный путь: <каталог taskfile>/../golangci/base.yml, абсолютный.
-            case "$in" in
-            /*) p=$in ;;
-            *) p="$PWD/$in" ;;
-            esac
-            d=${p%/*}
-            if up=$(cd "$d/.." 2>/dev/null && pwd); then
-              echo "$up/golangci/base.yml"
-            else
-              echo "${d%/*}/golangci/base.yml"
-            fi
-            return 0
-            ;;
-          esac
-          case "$in" in
-          https://raw.githubusercontent.com/*/*/*/*)
-            # Ref уже в пути: .../O/R/<ref>/<каталог>/go.yml.
-            d=${in%%\?*}
-            d=${d%/*}
-            echo "${d%/*}/golangci/base.yml"
-            return 0
-            ;;
-          esac
-          case "$in" in
-          *'?ref='* | *'&ref='*) ;;
-          *)
-            echo "golangci-base-url: в адресе нет ref ($in): укажите ?ref=vX.Y.Z в include Taskfile" >&2
-            return 2
-            ;;
-          esac
-          case "$in" in
-          https://github.com/*) rest=${in#https://github.com/} ;;
-          git@github.com:*) rest=${in#git@github.com:} ;;
-          git@github.com/*) rest=${in#git@github.com/} ;;
-          *)
-            echo "golangci-base-url: неподдерживаемый источник ($in): ожидается github.com или raw.githubusercontent.com" >&2
-            return 2
-            ;;
-          esac
-          case "$rest" in
-          *//*) ;;
-          *)
-            echo "golangci-base-url: неподдерживаемый адрес ($in): ожидается <repo>.git//<путь>?ref=vX.Y.Z" >&2
-            return 2
-            ;;
-          esac
-          repo=${rest%%//*}
-          repo=${repo%.git}
-          sub=${rest#*//}
-          sub=${sub%%\?*}
-          ref=${in#*[?&]ref=}
-          ref=${ref%%&*}
-          # Каталог эталона — соседний с каталогом taskfile: taskfiles/go.yml -> golangci/base.yml.
-          sub=${sub%/*}
-          case "$sub" in
-          */*) sub="${sub%/*}/" ;;
-          *) sub="" ;;
-          esac
-          echo "https://raw.githubusercontent.com/$repo/$ref/${sub}golangci/base.yml"
-        }
-        # <<< golangci-base-url
-        base=$(golangci_base_url {{shellQuote (default .TASKFILE .PLATFORM_TASKFILE)}})
-        mkdir -p .bin
-        case "$base" in
-        http://* | https://*)
-          curl -fsSL "$base" -o .bin/golangci-base.yml || {
-            echo "lint-config: не удалось скачать эталон $base" >&2
-            exit 1
-          }
-          ;;
-        *) cp "$base" .bin/golangci-base.yml ;;
-        esac
-        header='# Сгенерировано task lint-config из golangci/base.yml go-platform-ci и .golangci.local.yml. Не редактировать.'
-        if [ -f .golangci.local.yml ]; then
-          merged=$(go run github.com/mikefarah/yq/v4@{{.YQ_VERSION}} eval-all '. as $i ireduce ({}; . *+ $i)' .bin/golangci-base.yml .golangci.local.yml)
-          printf '%s\n%s\n' "$header" "$merged" >.bin/golangci.yml.tmp
-        else
-          { echo "$header"; cat .bin/golangci-base.yml; } >.bin/golangci.yml.tmp
-        fi
-        mv .bin/golangci.yml.tmp .golangci.yml
+      - .bin/platform-ci lint-config --platform-prefix {{shellQuote .PLATFORM_MODULE_PREFIX}} --goimports-prefix {{shellQuote .GOIMPORTS_LOCAL_PREFIX}}
+
+  version-check:
+    desc: >-
+      Версия вызванного адаптера CI = ?ref= в include общих Taskfile.
+      Переменные: WORKFLOW_REF, WORKFLOW_SHA (обязательны), ALLOWED_REPOS (адреса репозитория ci через запятую)
+    deps: [ci-install]
+    requires:
+      vars: [WORKFLOW_REF, WORKFLOW_SHA]
+    vars:
+      ALLOWED_REPOS: '{{default "" .ALLOWED_REPOS}}'
+    cmds:
+      - >-
+        .bin/platform-ci version-check --workflow-ref {{shellQuote .WORKFLOW_REF}} --workflow-sha {{shellQuote .WORKFLOW_SHA}}
+        {{if .ALLOWED_REPOS}}--allowed-repo {{shellQuote .ALLOWED_REPOS}}{{end}}
+
+  release-check:
+    desc: >-
+      Проверка перед выпуском: CHANGELOG, теги, модуль в proxy.golang.org по SHA коммита.
+      Переменные: VERSION, TAGS_FILE (обязательны), SHA, REPO_URL, RELEASE_PROXY_CHECK (true/false)
+    deps: [ci-install]
+    requires:
+      vars: [VERSION, TAGS_FILE]
+    vars:
+      RELEASE_PROXY_CHECK: '{{default "true" .RELEASE_PROXY_CHECK}}'
+    cmds:
+      - >-
+        .bin/platform-ci release-check --version {{shellQuote .VERSION}} --tags-file {{shellQuote .TAGS_FILE}}
+        --proxy-check={{shellQuote .RELEASE_PROXY_CHECK}}
+        {{if .SHA}}--sha {{shellQuote .SHA}}{{end}} {{if .REPO_URL}}--repo-url {{shellQuote .REPO_URL}}{{end}}
+
+  release-notes:
+    desc: Текст раздела версии из CHANGELOG.md в stdout. Переменная VERSION (обязательна)
+    deps: [ci-install]
+    silent: true
+    requires:
+      vars: [VERSION]
+    cmds:
+      - .bin/platform-ci release-notes --version {{shellQuote .VERSION}}
 
   lint:
     desc: golangci-lint run ./... с собранным .golangci.yml; LINT_ARGS дописываются к команде
