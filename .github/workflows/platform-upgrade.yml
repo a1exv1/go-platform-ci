@@ -1,0 +1,98 @@
+name: platform-upgrade
+
+# Переиспользуемый workflow планового обновления скелета сервиса (заглушка v0.1).
+# Читает template из .platform.yaml, запрашивает последний релиз шаблона и, если он новее,
+# пишет в сводку задачи, что доступно обновление. PR не открывается: `new upgrade` ещё не реализован.
+# Нет .platform.yaml или поля template — ошибка. Ошибка API (кроме «релизов нет») роняет задачу.
+#
+# Подключение у сервиса (.github/workflows/platform-upgrade.yml):
+#   on:
+#     schedule: [{ cron: "0 6 * * 1" }]
+#     workflow_dispatch:
+#   permissions: {}
+#   jobs:
+#     upgrade:
+#       uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@vX.Y.Z
+#       permissions:
+#         contents: read
+
+on:
+  workflow_call:
+    inputs:
+      template-repository:
+        description: Репозиторий шаблона, чей последний релиз сравнивается с .platform.yaml
+        type: string
+        default: a1exv1/go-platform-template
+      new-version:
+        description: Версия генератора (пока не используется)
+        type: string
+        default: ""
+      token-source:
+        description: Источник токена; в v0.1 поддерживается только github-token
+        type: string
+        default: github-token
+      working-directory:
+        description: Каталог сервиса (где лежит .platform.yaml)
+        type: string
+        default: .
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  upgrade:
+    name: upgrade
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Проверка входов
+        env:
+          TOKEN_SOURCE: ${{ inputs.token-source }}
+        run: |
+          set -euo pipefail
+          if [ "$TOKEN_SOURCE" != github-token ]; then
+            echo "::error title=platform-upgrade::token-source=$TOKEN_SOURCE не поддерживается в v0.1 (только github-token)"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Скрипты берутся из той же версии go-platform-ci, что и сам workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform-ci
+          persist-credentials: false
+      - name: Последний релиз шаблона
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEMPLATE_REPO: ${{ inputs.template-repository }}
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          # Скрипт берётся по абсолютному пути: рабочий каталог шага меняется ниже.
+          script="$GITHUB_WORKSPACE/.platform-ci/scripts/platform-upgrade.sh"
+          cd "$WORKDIR"
+          # Ошибка API не должна выглядеть как «релизов нет»: «release not found» — единственное исключение.
+          if ! out=$(gh release view --repo "$TEMPLATE_REPO" --json tagName --jq .tagName 2>&1); then
+            if printf '%s' "$out" | grep -qi 'release not found'; then
+              echo "В $TEMPLATE_REPO нет релизов: upgrade=false"
+              echo "### Обновление шаблона: в $TEMPLATE_REPO нет релизов (upgrade=false)" >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error title=platform-upgrade::не удалось получить последний релиз $TEMPLATE_REPO: $out"
+            exit 1
+          fi
+          latest=$out
+          result=$(bash "$script" .platform.yaml "$latest")
+          echo "$result"
+          if [ "$result" != "${result%upgrade=true}" ]; then
+            current=${result#current=}
+            current=${current%% *}
+            echo "### Доступен шаблон $latest (сейчас $current). \`new upgrade\` ещё не реализован — обновите вручную" >>"$GITHUB_STEP_SUMMARY"
+          fi
