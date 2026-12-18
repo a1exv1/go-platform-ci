@@ -107,7 +107,8 @@ jobs:
       schedule-only: ${{ inputs.simulate-schedule == true }}
       artifact-prefix: library-
 
-  # На push в main фикстура публикуется в ghcr.io/a1exv1/go-platform-ci/fixture-service.
+  # На push в main фикстура публикуется в ghcr.io/a1exv1/go-platform-ci/fixture-service с тегом
+  # <ветка>-<SHA>; на теге vX.Y.Z (workflow_dispatch из release-ci.yml) — с тегом vX.Y.Z.
   fixture-service:
     name: fixture-service
     uses: ./.github/workflows/go-service.yml
