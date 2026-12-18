@@ -1,0 +1,17 @@
+# Архитектурные правила фикстуры: domain ни от чего не зависит, app — только от domain.
+version: 3
+workdir: .
+allow:
+  depOnAnyVendor: false
+excludeFiles:
+  - "^.*_test\\.go$"
+components:
+  main: { in: cmd/* }
+  buildinfo: { in: internal/buildinfo }
+  domain: { in: internal/domain }
+  app: { in: internal/app }
+deps:
+  main:
+    mayDependOn: [app, buildinfo, domain]
+  app:
+    mayDependOn: [domain]

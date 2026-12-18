@@ -1,0 +1,106 @@
+version: "3"
+
+# Задачи сервиса: архитектурные правила, proto и образ ko. Общие задачи Go — в go.yml;
+# сервис подключает оба файла одной версии:
+#   includes:
+#     go: { taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=vX.Y.Z, flatten: true }
+#     service: { taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=vX.Y.Z, flatten: true }
+# go.yml не включается отсюда: во вложенном include Task запускает задачи go.yml не в каталоге
+# сервиса (для git-адреса — в родительском каталоге, для локального пути — в taskfiles/).
+# Инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
+
+vars:
+  GO_ARCH_LINT_VERSION: "v1.19.3" # renovate: datasource=go depName=github.com/fe3dback/go-arch-lint
+  BUF_VERSION: "v1.76.0" # renovate: datasource=go depName=github.com/bufbuild/buf
+  KO_VERSION: "v0.19.2" # renovate: datasource=go depName=github.com/google/ko
+  KO_BASE_IMAGE: "gcr.io/distroless/static-debian13:nonroot" # renovate: datasource=docker depName=gcr.io/distroless/static-debian13
+
+tasks:
+  arch-lint:
+    desc: Архитектурные правила из .go-arch-lint.yml (go-arch-lint check)
+    cmds:
+      - go run github.com/fe3dback/go-arch-lint@{{.GO_ARCH_LINT_VERSION}} check --project-path .
+
+  proto-lint:
+    desc: buf lint по buf.yaml
+    cmds:
+      - go run github.com/bufbuild/buf/cmd/buf@{{.BUF_VERSION}} lint
+
+  proto-breaking:
+    desc: buf breaking против BUF_AGAINST (по умолчанию ветка main локального git)
+    vars:
+      BUF_AGAINST: '{{default ".git#branch=main" .BUF_AGAINST}}'
+    cmds:
+      - go run github.com/bufbuild/buf/cmd/buf@{{.BUF_VERSION}} breaking --against {{shellQuote .BUF_AGAINST}}
+
+  image:
+    desc: >-
+      Образ ko главного пакета; последняя строка stdout — ссылка на образ.
+      Переменные: MAIN_PACKAGE, BUILDINFO_PACKAGE, VERSION, COMMIT, IMAGE_REPO, PUSH (true/false), KO_ARGS
+    silent: true
+    vars:
+      BUILDINFO_PACKAGE: '{{default "github.com/a1exv1/go-platform-core/buildinfo" .BUILDINFO_PACKAGE}}'
+      PUSH: '{{default "false" .PUSH}}'
+    env:
+      CGO_ENABLED: "0"
+      KO_CONFIG_PATH: .bin/ko.yaml
+    cmds:
+      - |
+        set -eu
+        main={{shellQuote (default "" .MAIN_PACKAGE)}}
+        if [ -z "$main" ]; then
+          # По умолчанию — единственный каталог в ./cmd/.
+          n=0
+          for d in cmd/*/; do
+            [ -d "$d" ] || continue
+            n=$((n + 1))
+            main="./${d%/}"
+          done
+          if [ "$n" -ne 1 ]; then
+            echo "image: в ./cmd/ каталогов: $n, а нужен ровно один; задайте главный пакет: task image MAIN_PACKAGE=./cmd/<имя>" >&2
+            exit 1
+          fi
+        fi
+        push={{shellQuote .PUSH}}
+        repo={{shellQuote (default "" .IMAGE_REPO)}}
+        case "$push" in
+        false)
+          # Загрузка в локальный Docker. Для репозитория ko.local/... ko включает её сам
+          # (а на --local вместе с ko.local печатает предупреждение), для прочих нужен --local.
+          [ -n "$repo" ] || repo="ko.local/${main##*/}"
+          case "$repo" in
+          ko.local | ko.local/*) set -- ;;
+          *) set -- --local ;;
+          esac
+          ;;
+        true)
+          if [ -z "$repo" ]; then
+            echo "image: при PUSH=true задайте IMAGE_REPO, например ghcr.io/<owner>/<repo>" >&2
+            exit 1
+          fi
+          set --
+          ;;
+        *)
+          echo "image: PUSH должен быть true или false, получено '$push'" >&2
+          exit 1
+          ;;
+        esac
+        version={{shellQuote (default "" .VERSION)}}
+        [ -n "$version" ] || version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
+        commit={{shellQuote (default "" .COMMIT)}}
+        [ -n "$commit" ] || commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+        pkg={{shellQuote .BUILDINFO_PACKAGE}}
+        mkdir -p .bin
+        cat >"$KO_CONFIG_PATH" <<EOF
+        # Сгенерировано task image. Не редактировать.
+        defaultBaseImage: {{.KO_BASE_IMAGE}}
+        builds:
+          - id: main
+            main: '$main'
+            ldflags:
+              - -s
+              - -w
+              - '-X $pkg.version=$version'
+              - '-X $pkg.commit=$commit'
+        EOF
+        KO_DOCKER_REPO=$repo go run github.com/google/ko@{{.KO_VERSION}} build --bare "$@" {{.KO_ARGS}} "$main"
