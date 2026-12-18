@@ -1,42 +1,56 @@
 version: "3"
 
-# Задачи самого репозитория ci: линтеры workflows и пресетов, тесты скриптов и фикстур.
+# Задачи самого репозитория ci. Общие задачи Go (lint, test, test-integration, tidy-check, vuln…)
+# подключены из taskfiles/go.yml по локальному пути: корень — такой же модуль платформы, как потребители,
+# а platform-ci собирается из рабочей копии.
+# Интеграционные тесты (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/
+# и пресеты Renovate: нужны Docker, Node.js 22+ (npx) и сеть.
+
+includes:
+  go:
+    taskfile: taskfiles/go.yml
+    flatten: true
 
 vars:
   ACTIONLINT_VERSION: "v1.7.12" # renovate: datasource=go depName=github.com/rhysd/actionlint
   ZIZMOR_VERSION: "1.33.1" # renovate: datasource=pypi depName=zizmor
+  RENOVATE_VERSION: "45.40.1" # renovate: datasource=npm depName=renovate
+  YQ_VERSION: "v4.55.1" # renovate: datasource=go depName=github.com/mikefarah/yq/v4
 
 tasks:
-  lint:
-    desc: Проверить репозиторий линтерами
+  lint-ci:
+    desc: Линтеры workflows и пресетов Renovate (actionlint, zizmor, renovate-config-validator)
     cmds:
-      - npx --yes --package renovate@45.40.1 renovate-config-validator --strict renovate/*.json renovate.json
+      - npx --yes --package renovate@{{.RENOVATE_VERSION}} renovate-config-validator --strict renovate/*.json renovate.json
       # shellcheck и pyflakes отключены: на раннере GitHub они есть, локально — не всегда,
-      # а task lint обязан давать одинаковый результат локально и в CI.
+      # а task lint-ci обязан давать одинаковый результат локально и в CI.
       - go run github.com/rhysd/actionlint/cmd/actionlint@{{.ACTIONLINT_VERSION}} -shellcheck= -pyflakes=
       # Онлайн-аудиты zizmor выполняются, если задан GH_TOKEN (в CI задан всегда).
       - uvx zizmor@{{.ZIZMOR_VERSION}} --min-severity medium .github/workflows
 
-  test:
-    desc: Запустить все тесты репозитория
-    cmds:
-      - task: test-scripts
-      - task: test-fixtures
-
-  test-scripts:
-    desc: Тесты скриптов из scripts/ (scripts/test/*_test.sh) и пресетов Renovate
-    cmds:
-      - |
-        rc=0
-        for t in scripts/test/*_test.sh; do
-          echo "== $t"
-          "$t" || rc=1
-        done
-        echo "== scripts/test/renovate.sh"
-        scripts/test/renovate.sh || rc=1
-        exit $rc
-
   test-fixtures:
-    desc: Проверка taskfiles и workflows на фикстурах из tests/
+    desc: Общие taskfiles на фикстурах tests/ (интеграционные тесты; нужен Docker)
     cmds:
-      - scripts/test/fixtures.sh
+      - go test -tags integration -count=1 -run 'TestFixture' ./internal/fixtures/
+
+  test-renovate:
+    desc: Сухой прогон Renovate на пресетах (интеграционный тест; нужны Node.js 22+ и сеть)
+    cmds:
+      - go test -tags integration -count=1 -run 'TestRenovate' ./internal/fixtures/
+
+  test-workflows:
+    desc: Статические проверки .github/workflows, которых нет в actionlint и zizmor
+    env:
+      YQ: go run github.com/mikefarah/yq/v4@{{.YQ_VERSION}}
+    cmds:
+      - scripts/test/workflows_test.sh
+
+  check:
+    desc: Всё сразу — линтеры, юнит- и интеграционные тесты, проверки workflows
+    cmds:
+      - task: lint
+      - task: lint-ci
+      - task: tidy-check
+      - task: test
+      - task: test-integration
+      - task: test-workflows

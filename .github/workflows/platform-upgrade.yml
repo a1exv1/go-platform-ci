@@ -32,11 +32,28 @@ on:
         type: string
         default: github-token
       working-directory:
-        description: Каталог сервиса (где лежит .platform.yaml)
+        description: Каталог сервиса (где лежит .platform.yaml и Taskfile.yml)
         type: string
         default: .
+      go-version:
+        description: Версия Go для platform-ci (пусто — директива go из go.mod сервиса)
+        type: string
+        default: ""
+      task-version:
+        description: Версия Task
+        type: string
+        default: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      trusted-hosts:
+        description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
+        type: string
+        default: github.com
 
 permissions: {}
+
+# Сравнение версий — задача platform-upgrade из taskfiles/service.yml (CLI platform-ci версии из ?ref=).
+env:
+  TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
+  GOTOOLCHAIN: local
 
 defaults:
   run:
@@ -61,13 +78,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Скрипты берутся из той же версии go-platform-ci, что и сам workflow.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .platform-ci
-          persist-credentials: false
+          go-version: ${{ inputs.go-version }}
+          go-version-file: ${{ inputs.working-directory }}/go.mod
+          cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
       - name: Последний релиз шаблона
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,11 +93,9 @@ jobs:
           WORKDIR: ${{ inputs.working-directory }}
         run: |
           set -euo pipefail
-          # Скрипт берётся по абсолютному пути: рабочий каталог шага меняется ниже.
-          script="$GITHUB_WORKSPACE/.platform-ci/scripts/platform-upgrade.sh"
           cd "$WORKDIR"
           # Сначала .platform.yaml: без него ошибка, даже если релизов шаблона нет.
-          bash "$script" .platform.yaml
+          task --trusted-hosts "$TRUSTED_HOSTS" platform-upgrade
           # Ошибка API не должна выглядеть как «релизов нет»: «release not found» — единственное исключение.
           if ! out=$(gh release view --repo "$TEMPLATE_REPO" --json tagName --jq .tagName 2>&1); then
             if printf '%s' "$out" | grep -qi 'release not found'; then
@@ -91,7 +107,7 @@ jobs:
             exit 1
           fi
           latest=$out
-          result=$(bash "$script" .platform.yaml "$latest")
+          result=$(task --trusted-hosts "$TRUSTED_HOSTS" platform-upgrade LATEST="$latest")
           echo "$result"
           if [ "$result" != "${result%upgrade=true}" ]; then
             current=${result#current=}

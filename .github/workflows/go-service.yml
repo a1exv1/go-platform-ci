@@ -28,6 +28,10 @@ on:
         description: Версия Task
         type: string
         default: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      trusted-hosts:
+        description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
+        type: string
+        default: github.com
       main-package:
         description: Главный пакет образа, например ./cmd/app (пусто — единственный каталог в ./cmd/)
         type: string
@@ -62,9 +66,10 @@ on:
 
 permissions: {}
 
-# task --trusted-hosts github.com: удалённые Taskfile с github.com принимаются без вопроса
-# (узкая замена --yes).
+# task --trusted-hosts "$TRUSTED_HOSTS": удалённые Taskfile с этих хостов принимаются без вопроса
+# (узкая замена --yes); вход trusted-hosts, по умолчанию github.com.
 env:
+  TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
   # Версия Go по умолчанию (N), как GO_STABLE в go-library.yml. Патч поднимает Renovate.
   GO_STABLE: "1.27.5" # renovate: datasource=golang-version depName=golang
   GOTOOLCHAIN: local
@@ -83,6 +88,7 @@ jobs:
       go-version: ${{ inputs.go-version }}
       working-directory: ${{ inputs.working-directory }}
       task-version: ${{ inputs.task-version }}
+      trusted-hosts: ${{ inputs.trusted-hosts }}
       schedule-only: ${{ inputs.schedule-only }}
       artifact-prefix: ${{ inputs.artifact-prefix }}
 
@@ -174,7 +180,7 @@ jobs:
         with:
           version: ${{ inputs.task-version }}
       - name: task arch-lint
-        run: task --trusted-hosts github.com arch-lint
+        run: task --trusted-hosts "$TRUSTED_HOSTS" arch-lint
 
   proto:
     name: proto
@@ -202,7 +208,7 @@ jobs:
         with:
           version: ${{ inputs.task-version }}
       - name: task proto-lint
-        run: task --trusted-hosts github.com proto-lint
+        run: task --trusted-hosts "$TRUSTED_HOSTS" proto-lint
       - name: task proto-breaking
         if: github.event_name == 'pull_request'
         env:
@@ -223,7 +229,7 @@ jobs:
           if [ "$WORKDIR" != . ]; then
             against="$against,subdir=${WORKDIR#./}"
           fi
-          task --trusted-hosts github.com proto-breaking BUF_AGAINST="$against"
+          task --trusted-hosts "$TRUSTED_HOSTS" proto-breaking BUF_AGAINST="$against"
 
   # Сборка без публикации (PR, ветки, publish: false): образ загружается в Docker раннера.
   image:
@@ -263,7 +269,7 @@ jobs:
           ko_args="--tags=$VERSION --image-label=org.opencontainers.image.source=$SOURCE_URL"
           ko_args="$ko_args --image-label=org.opencontainers.image.revision=$GITHUB_SHA"
           ko_args="$ko_args --image-label=org.opencontainers.image.version=$VERSION"
-          task --trusted-hosts github.com image PUSH=false MAIN_PACKAGE="$MAIN_PACKAGE" \
+          task --trusted-hosts "$TRUSTED_HOSTS" image PUSH=false MAIN_PACKAGE="$MAIN_PACKAGE" \
             BUILDINFO_PACKAGE="$BUILDINFO_PACKAGE" VERSION="$VERSION" COMMIT="$GITHUB_SHA" \
             IMAGE_REPO="$IMAGE_REPO" KO_ARGS="$ko_args" | tee "$RUNNER_TEMP/image.out"
           echo "### image: собран $(tail -n 1 "$RUNNER_TEMP/image.out"), не опубликован" >>"$GITHUB_STEP_SUMMARY"
@@ -320,7 +326,7 @@ jobs:
           ko_args="--tags=$VERSION --image-label=org.opencontainers.image.source=$SOURCE_URL"
           ko_args="$ko_args --image-label=org.opencontainers.image.revision=$GITHUB_SHA"
           ko_args="$ko_args --image-label=org.opencontainers.image.version=$VERSION"
-          task --trusted-hosts github.com image PUSH=true MAIN_PACKAGE="$MAIN_PACKAGE" \
+          task --trusted-hosts "$TRUSTED_HOSTS" image PUSH=true MAIN_PACKAGE="$MAIN_PACKAGE" \
             BUILDINFO_PACKAGE="$BUILDINFO_PACKAGE" VERSION="$VERSION" COMMIT="$GITHUB_SHA" \
             IMAGE_REPO="$IMAGE_REPO" KO_ARGS="$ko_args" | tee "$RUNNER_TEMP/image.out"
           # Последняя строка — ссылка на образ; тег перед digest (если ko его напечатал) отбрасывается.

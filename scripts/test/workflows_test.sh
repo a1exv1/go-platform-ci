@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Статические проверки .github/workflows/*.yml, которые не ловят actionlint и zizmor.
-# Запуск из любого каталога: scripts/test/workflows_test.sh
+# Запуск: task test-workflows (из корня репозитория).
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -8,13 +8,12 @@ fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 
-# yq той же версии, что в taskfiles/go.yml (нужен Go); YQ переопределяет команду.
-yq_version=$(sed -n 's/^[[:space:]]*YQ_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/taskfiles/go.yml")
-if [ -z "$yq_version" ]; then
-  echo "FAIL: YQ_VERSION в taskfiles/go.yml не найден"
+# yq: команда из YQ (задача test-workflows корневого Taskfile ставит версию YQ_VERSION).
+if [ -z "${YQ:-}" ]; then
+  echo "FAIL: задайте YQ (команду yq), например запуском через task test-workflows"
   exit 1
 fi
-yq=${YQ:-"go run github.com/mikefarah/yq/v4@$yq_version"}
+yq=$YQ
 
 for f in "$root"/.github/workflows/*.yml; do
   name=${f#"$root"/}

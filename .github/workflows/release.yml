@@ -49,8 +49,31 @@ on:
         description: Файл workflow, запускаемый (workflow_dispatch) на новом теге, например ci.yml (пусто — не запускать)
         type: string
         default: ""
+      proxy-check:
+        description: >-
+          До создания тега proxy.golang.org должен отдать модуль по SHA коммита (false — для приватных
+          репозиториев: прокси их не видит)
+        type: boolean
+        default: true
+      go-version:
+        description: Версия Go для platform-ci (пусто — директива go из go.mod)
+        type: string
+        default: ""
+      task-version:
+        description: Версия Task
+        type: string
+        default: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      trusted-hosts:
+        description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
+        type: string
+        default: github.com
 
 permissions: {}
+
+# Проверки выпуска — задачи release-check и release-notes общего Taskfile (CLI platform-ci версии из ?ref=).
+env:
+  TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
+  GOTOOLCHAIN: local
 
 # bash -eo pipefail: ошибка gh api в конвейере роняет шаг, а не даёт пустой список тегов.
 defaults:
@@ -89,18 +112,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Скрипты берутся из той же версии go-platform-ci, что и сам workflow.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .platform-ci
-          persist-credentials: false
-      - name: CHANGELOG и теги
+          go-version: ${{ inputs.go-version }}
+          go-version-file: go.mod
+          cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
+      - name: CHANGELOG, теги и модуль в proxy.golang.org
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
+          PROXY_CHECK: ${{ inputs.proxy-check }}
         run: |
           set -euo pipefail
           # Теги из API, а не из клона: так видны и теги, созданные после запуска.
@@ -109,8 +134,9 @@ jobs:
             exit 1
           }
           printf '%s\n' "$refs" | sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
-          # Дата выпуска — UTC, как у раннера.
-          bash .platform-ci/scripts/release-check.sh "$VERSION" CHANGELOG.md "$(date -u +%F)" "$RUNNER_TEMP/tags.txt"
+          # Дата выпуска — UTC; SHA и адрес репозитория platform-ci берёт из окружения GitHub.
+          task --trusted-hosts "$TRUSTED_HOSTS" release-check VERSION="$VERSION" TAGS_FILE="$RUNNER_TEMP/tags.txt" \
+            RELEASE_PROXY_CHECK="$PROXY_CHECK"
       - name: CI на коммите зелёный
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,12 +186,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .platform-ci
-          persist-credentials: false
+          go-version: ${{ inputs.go-version }}
+          go-version-file: go.mod
+          cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: ${{ inputs.task-version }}
       - name: Тег и GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -182,8 +210,10 @@ jobs:
             exit 1
           }
           printf '%s\n' "$refs" | sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
-          bash .platform-ci/scripts/release-check.sh "$VERSION" CHANGELOG.md "$(date -u +%F)" "$RUNNER_TEMP/tags.txt"
-          bash .platform-ci/scripts/release-notes.sh "$VERSION" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
+          # Прокси проверен в задаче check на том же коммите.
+          task --trusted-hosts "$TRUSTED_HOSTS" release-check VERSION="$VERSION" TAGS_FILE="$RUNNER_TEMP/tags.txt" \
+            RELEASE_PROXY_CHECK=false
+          task --trusted-hosts "$TRUSTED_HOSTS" release-notes VERSION="$VERSION" >"$RUNNER_TEMP/notes.md"
           # Тег создаётся вместе с Release на проверенном коммите.
           gh release create "$VERSION" --target "$SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           # Контроль: тег указывает на проверенный коммит. Если тег появился между проверкой
