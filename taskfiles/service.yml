@@ -61,6 +61,15 @@ tasks:
             exit 1
           fi
         fi
+        # Без завершающего / (./cmd/app/ -> ./cmd/app); main попадает в ko.yaml в одинарных кавычках.
+        while [ "$main" != "${main%/}" ]; do main=${main%/}; done
+        case "$main" in
+        "" | *"'"* | *"
+        "*)
+          echo "image: недопустимый MAIN_PACKAGE (пустой, с ' или переводом строки)" >&2
+          exit 1
+          ;;
+        esac
         push={{shellQuote .PUSH}}
         repo={{shellQuote (default "" .IMAGE_REPO)}}
         case "$push" in
@@ -89,18 +98,21 @@ tasks:
         [ -n "$version" ] || version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
         commit={{shellQuote (default "" .COMMIT)}}
         [ -n "$commit" ] || commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
-        pkg={{shellQuote .BUILDINFO_PACKAGE}}
+        # Значения ldflags ko подставляет сам из окружения ({{"{{"}}.Env.…{{"}}"}}), в ko.yaml их нет.
+        export VERSION="$version" COMMIT="$commit" BUILDINFO_PACKAGE={{shellQuote .BUILDINFO_PACKAGE}}
         mkdir -p .bin
-        cat >"$KO_CONFIG_PATH" <<EOF
-        # Сгенерировано task image. Не редактировать.
-        defaultBaseImage: {{.KO_BASE_IMAGE}}
-        builds:
-          - id: main
-            main: '$main'
+        {
+          printf '%s\n' '# Сгенерировано task image. Не редактировать.' \
+            'defaultBaseImage: {{.KO_BASE_IMAGE}}' \
+            'builds:' \
+            '  - id: main'
+          printf "    main: '%s'\n" "$main"
+          cat <<'EOF'
             ldflags:
               - -s
               - -w
-              - '-X $pkg.version=$version'
-              - '-X $pkg.commit=$commit'
+              - '-X {{"{{"}}.Env.BUILDINFO_PACKAGE{{"}}"}}.version={{"{{"}}.Env.VERSION{{"}}"}}'
+              - '-X {{"{{"}}.Env.BUILDINFO_PACKAGE{{"}}"}}.commit={{"{{"}}.Env.COMMIT{{"}}"}}'
         EOF
+        } >"$KO_CONFIG_PATH"
         KO_DOCKER_REPO=$repo go run github.com/google/ko@{{.KO_VERSION}} build --bare "$@" {{.KO_ARGS}} "$main"
