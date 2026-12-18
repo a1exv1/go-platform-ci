@@ -5,3 +5,6 @@ paths:
       # job.workflow_ref/sha/repository есть в документации GitHub (контекст job),
       # но actionlint v1.7.12 их ещё не знает.
       - 'property "workflow_(ref|sha|repository)" is not defined in object type'
+      # Вызов соседнего reusable workflow через $/ (тот же репозиторий и коммит) есть в документации
+      # GitHub (jobs.<job_id>.uses), но actionlint v1.7.12 его ещё не знает (rhysd/actionlint#711).
+      - 'reusable workflow call "\$/\.github/workflows/[^"]+" at "uses" is not following the format'
