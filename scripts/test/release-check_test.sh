@@ -138,6 +138,25 @@ $got"
 notes_ok "раздел между заголовками" v0.2.0 "$valid" "$data/notes-0.2.0.md"
 notes_ok "последний раздел перед ссылками" v0.1.0 "$valid" "$data/notes-0.1.0.md"
 notes_ok "раздел первого выпуска" v0.1.0 "$first" "$data/notes-0.1.0.md"
+# CRLF: проверка проходит, в тексте Release нет \r.
+n=$((n + 1))
+crlf="$tmp/changelog-$n.md"
+sed 's/$/\r/' "$valid" >"$crlf"
+tags v0.1.0
+expect "CHANGELOG с CRLF" 0 v0.2.0 "$crlf" "можно выпускать"
+notes_ok "CHANGELOG с CRLF" v0.2.0 "$crlf" "$data/notes-0.2.0.md"
+# [0.1.0] не путается с [0.10.0].
+n=$((n + 1))
+both="$tmp/changelog-$n.md"
+{
+  sed -n '1,/^## \[Unreleased\]/p' "$valid"
+  printf '\n## [0.10.0] - 2026-12-18\n\n- Десятая версия.\n\n'
+  sed -n '/^## \[0\.1\.0\]/,$p' "$valid"
+} >"$both"
+notes_ok "[0.1.0] при наличии [0.10.0]" v0.1.0 "$both" "$data/notes-0.1.0.md"
+# Последний раздел в конце файла, ссылок внизу нет.
+changelog '/^\[[^]]*\]: /d'
+notes_ok "последний раздел в конце файла без ссылок" v0.1.0 "$CL" "$data/notes-0.1.0.md"
 out=$("$notes" v0.3.0 "$valid" 2>&1) && rc=0 || rc=$?
 if [ "$rc" -eq 1 ]; then pass "release-notes: нет раздела -> код 1"; else fail "release-notes: нет раздела: код $rc, вывод: $out"; fi
 out=$("$notes" v0.2.0 2>&1) && rc=0 || rc=$?
