@@ -19,6 +19,9 @@ name: release
 #       with:
 #         version: ${{ inputs.version }}
 #
+# Задача publish идёт в окружении inputs.environment (release): в настройках репозитория у него
+# правило развёртывания «только ветка main». Несуществующее окружение GitHub создаёт без правил.
+#
 # Порядок выпуска: раздел «## [X.Y.Z] - <дата UTC>» и ссылки внизу CHANGELOG.md попадают в main
 # через PR, CI на этом коммите зелёный, затем запуск по кнопке на ветке main.
 
@@ -33,8 +36,17 @@ on:
         description: Файл workflow CI, чей последний запуск на коммите (push в main) должен быть успешным
         type: string
         default: ci.yml
+      environment:
+        description: Окружение задачи publish (в репозитории — с правилом «только ветка main»)
+        type: string
+        default: release
 
 permissions: {}
+
+# bash -eo pipefail: ошибка gh api в конвейере роняет шаг, а не даёт пустой список тегов.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   check:
@@ -51,13 +63,16 @@ jobs:
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
         run: |
-          set -eu
+          set -euo pipefail
           if [ "$REF" != refs/heads/main ]; then
             echo "::error title=release::выпуск запускается только на ветке main, а запущен на $REF"
             exit 1
           fi
           # Свежее состояние main из API: после запуска в main мог прийти новый коммит.
-          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha) || {
+            echo "::error title=release::не удалось получить SHA main через API"
+            exit 1
+          }
           if [ "$main" != "$SHA" ]; then
             echo "::error title=release::main ушёл вперёд: запуск на $SHA, а main сейчас $main; запустите выпуск заново"
             exit 1
@@ -78,10 +93,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
         run: |
-          set -eu
+          set -euo pipefail
           # Теги из API, а не из клона: так видны и теги, созданные после запуска.
-          gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' |
-            sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
+          refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref') || {
+            echo "::error title=release::не удалось получить теги через API"
+            exit 1
+          }
+          printf '%s\n' "$refs" | sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
           # Дата выпуска — UTC, как у раннера.
           bash .platform-ci/scripts/release-check.sh "$VERSION" CHANGELOG.md "$(date -u +%F)" "$RUNNER_TEMP/tags.txt"
       - name: CI на коммите зелёный
@@ -91,17 +109,25 @@ jobs:
           SHA: ${{ github.sha }}
           CI_WORKFLOW: ${{ inputs.ci-workflow }}
         run: |
-          set -eu
-          # Запуски новее — раньше; берётся последний завершённый запуск по push в main.
+          set -euo pipefail
+          # Запуски новее — раньше; самый новый запуск по push в main должен завершиться успешно.
           runs=$(gh run list --workflow "$CI_WORKFLOW" --commit "$SHA" --event push --branch main \
-            --json conclusion,status,event,databaseId --limit 50)
-          last=$(printf '%s' "$runs" | jq -c '[.[] | select(.status == "completed")][0] // empty')
+            --json conclusion,status,event,databaseId --limit 1) || {
+            echo "::error title=release::не удалось получить запуски $CI_WORKFLOW через API"
+            exit 1
+          }
+          last=$(printf '%s' "$runs" | jq -c '.[0] // empty')
           if [ -z "$last" ]; then
-            echo "::error title=release::нет завершённого запуска $CI_WORKFLOW по push в main на $SHA; дождитесь CI и запустите выпуск заново"
+            echo "::error title=release::нет запуска $CI_WORKFLOW по push в main на $SHA; дождитесь CI и запустите выпуск заново"
             exit 1
           fi
+          status=$(printf '%s' "$last" | jq -r .status)
           conclusion=$(printf '%s' "$last" | jq -r .conclusion)
           id=$(printf '%s' "$last" | jq -r .databaseId)
+          if [ "$status" != completed ]; then
+            echo "::error title=release::последний запуск $CI_WORKFLOW на $SHA (run $id) ещё не завершён ($status); дождитесь CI и запустите выпуск заново"
+            exit 1
+          fi
           if [ "$conclusion" != success ]; then
             echo "::error title=release::последний запуск $CI_WORKFLOW на $SHA (run $id) завершился: $conclusion"
             exit 1
@@ -114,6 +140,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    # Окружение ограничивает выпуск веткой main (правило окружения в настройках репозитория).
+    environment: ${{ inputs.environment }}
     # Выпуски одного репозитория идут по очереди и не отменяют друг друга.
     concurrency:
       group: platform-ci-release-${{ github.repository }}
@@ -135,12 +163,15 @@ jobs:
           VERSION: ${{ inputs.version }}
           SHA: ${{ github.sha }}
         run: |
-          set -eu
+          set -euo pipefail
           # Повторная проверка тегов под concurrency: пока шла задача check, параллельный
           # выпуск мог создать этот или больший тег. gh release create с уже существующим
           # тегом не падает, а вешает Release на старый тег, поэтому проверка обязательна.
-          gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' |
-            sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
+          refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref') || {
+            echo "::error title=release::не удалось получить теги через API"
+            exit 1
+          }
+          printf '%s\n' "$refs" | sed 's#^refs/tags/##' >"$RUNNER_TEMP/tags.txt"
           bash .platform-ci/scripts/release-check.sh "$VERSION" CHANGELOG.md "$(date -u +%F)" "$RUNNER_TEMP/tags.txt"
           bash .platform-ci/scripts/release-notes.sh "$VERSION" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
           # Тег создаётся вместе с Release на проверенном коммите.
