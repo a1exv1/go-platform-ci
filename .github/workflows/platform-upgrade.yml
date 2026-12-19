@@ -100,3 +100,12 @@ jobs:
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/platform-upgrade.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/platform-upgrade.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Отчёты артефактом
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-upgrade
+          path: ${{ inputs.working-directory }}/.ci-out/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
