@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -22,6 +23,19 @@ func repoRoot(t *testing.T) string {
 	return r
 }
 
+// parallelEnv — окружение команд теста верхнего уровня, запущенного через parallel (ключ — имя теста).
+var parallelEnv sync.Map
+
+// parallel запускает тест фикстур верхнего уровня параллельно с остальными и даёт его командам свой
+// TMPDIR. golangci-lint берёт блокировку $TMPDIR/golangci-lint.lock и через 5 с ожидания падает
+// («parallel golangci-lint is running»), поэтому у каждого теста она своя. t.Setenv с t.Parallel
+// несовместим, поэтому окружение передаёт run (cmd.Env), в том числе подтестам.
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	parallelEnv.Store(t.Name(), []string{"TMPDIR=" + t.TempDir()})
+}
+
 // run выполняет команду в dir и возвращает объединённый вывод и ошибку.
 func run(t *testing.T, dir string, env []string, name string, args ...string) (string, error) {
 	t.Helper()
@@ -30,6 +44,10 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) (s
 	// Окружение CI раннера сбрасывается: задачи фикстур ведут себя как локальный запуск (cienv: local),
 	// иначе на GitHub меняются версия и репозиторий образа и база proto-breaking.
 	base := []string{"GOTOOLCHAIN=local", "GITHUB_ACTIONS=", "GITLAB_CI="}
+	top, _, _ := strings.Cut(t.Name(), "/")
+	if v, ok := parallelEnv.Load(top); ok {
+		base = append(base, v.([]string)...)
+	}
 	cmd.Env = append(os.Environ(), append(base, env...)...)
 	var b bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &b, &b
@@ -90,12 +108,15 @@ func makeCopy(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Копия golangci-lint — только экономия загрузки: параллельный тест может ставить его в фикстуру
+	// прямо сейчас. Недописанную копию lint-install заменит (проверка версии), не скопированную — поставит.
 	if lint := filepath.Join(src, ".bin", "golangci-lint"); fileExists(lint) {
 		if err := os.MkdirAll(filepath.Join(dst, ".bin"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := copyFile(lint, filepath.Join(dst, ".bin", "golangci-lint")); err != nil {
-			t.Fatal(err)
+			t.Logf("golangci-lint не скопирован (поставит lint-install): %v", err)
+			_ = os.Remove(filepath.Join(dst, ".bin", "golangci-lint"))
 		}
 	}
 	tf, err := os.ReadFile(filepath.Join(src, "Taskfile.yml"))
