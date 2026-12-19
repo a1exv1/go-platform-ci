@@ -166,6 +166,15 @@ func TestReleaseCheckSHAFromGit(t *testing.T) {
 	}
 }
 
+// branchArgs — release-check с проверкой ветки main, без проверки CI основного хостинга.
+func branchArgs(d string, extra ...string) []string {
+	return append([]string{
+		"release-check", "--version", "v0.2.0", "--today", "2026-12-18",
+		"--changelog", filepath.Join(d, "CHANGELOG.md"), "--go-mod", filepath.Join(d, "go.mod"),
+		"--proxy-check=false", "--branch", "main",
+	}, extra...)
+}
+
 var glMain = map[string]string{
 	"GITLAB_CI": "true", "CI_SERVER_URL": "https://gitlab.com", "CI_PROJECT_PATH": "g/p",
 	"CI_COMMIT_BRANCH": "main", "CI_COMMIT_SHA": "abc", "CI_PIPELINE_SOURCE": "web",
@@ -175,9 +184,7 @@ var glMain = map[string]string{
 func TestReleaseCheckStaleBranch(t *testing.T) {
 	d := releaseDir(t)
 	stubGit(t, &fakeGit{mainSHA: "def", tags: map[string]string{"v0.1.0": "x"}})
-	args := checkArgs(d)
-	args = args[:len(args)-2] // без --ci-workflow
-	code, _, stderr := run(t, glMain, args...)
+	code, _, stderr := run(t, glMain, branchArgs(d)...)
 	if code != 1 || !strings.Contains(stderr, "main ушла вперёд") {
 		t.Fatalf("код %d, stderr %q", code, stderr)
 	}
@@ -207,8 +214,7 @@ func TestReleaseCheckSecondCI(t *testing.T) {
 			defer srv.Close()
 			d := releaseDir(t)
 			stubGit(t, &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}})
-			args := checkArgs(d, "--second-ci-url", projectURL, "--second-ci-api-url", srv.URL)
-			args = append(args[:len(args)-6], args[len(args)-4:]...) // без --ci-workflow ci.yml
+			args := branchArgs(d, "--second-ci-url", projectURL, "--second-ci-api-url", srv.URL)
 			env := with(with(glMain, "CI_JOB_TOKEN", "job-secret"), "GITLAB_TOKEN", "pat-secret")
 			code, stdout, stderr := run(t, env, args...)
 			if code != c.code || !strings.Contains(stdout+stderr, c.want) {
@@ -224,11 +230,24 @@ func TestReleaseCheckSecondCI(t *testing.T) {
 	}
 }
 
+// Ошибка запроса ко второму CI не скрывает прочие проблемы.
+func TestReleaseCheckSecondCIRequestError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	d := releaseDir(t)
+	stubGit(t, &fakeGit{mainSHA: "def", tags: map[string]string{"v0.1.0": "x"}})
+	code, _, stderr := run(t, glMain, branchArgs(d, "--second-ci-url", "https://gitlab.com/g/p", "--second-ci-api-url", srv.URL)...)
+	if code != 1 || !strings.Contains(stderr, "main ушла вперёд") || !strings.Contains(stderr, "не удалось получить статус второго CI") {
+		t.Fatalf("код %d, stderr %q", code, stderr)
+	}
+}
+
 func TestReleaseCheckSecondCIBadInput(t *testing.T) {
 	d := releaseDir(t)
 	stubGit(t, &fakeGit{mainSHA: "abc"})
-	base := checkArgs(d)
-	base = base[:len(base)-2]
+	base := branchArgs(d)
 	for name, extra := range map[string][]string{
 		"адрес без проекта": {"--second-ci-url", "https://gitlab.com", "--sha", "abc"},
 		"не gitlab":         {"--second-ci-url", "https://gitlab.com/g/p", "--second-ci-forge", "github", "--sha", "abc"},

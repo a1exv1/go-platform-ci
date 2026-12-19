@@ -253,8 +253,7 @@ func checkSecondCI(ctx context.Context, env Env, cmd, projectURL, apiURL, sha, b
 	st, err := f.CIStatus(ctx, sha, branch, "")
 	switch {
 	case err != nil:
-		fail(env, cmd, "не удалось получить статус второго CI %s: %v", projectURL, err)
-		return nil, 1
+		return []string{fmt.Sprintf("не удалось получить статус второго CI %s: %v", projectURL, err)}, 0
 	case st.State == forge.StateNone:
 		return []string{fmt.Sprintf("во втором CI нет пайплайна на %s в %s: запустите самопроверку: glab ci run -R %s -b %s", sha, branch, project, branch)}, 0
 	case st.State == forge.StateSuccess:

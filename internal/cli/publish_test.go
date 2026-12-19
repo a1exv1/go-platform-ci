@@ -231,7 +231,11 @@ func TestReleasePublishSecondCISkippedCreated(t *testing.T) {
 	stubGit(t, g)
 	f := &fakeForge{onCreate: func() { g.tags["v0.2.0"] = "abc" }}
 	stubForge(t, f)
-	if code, _, stderr := run(t, ghMain, publishArgs(d, "--second-ci-skipped")...); code != 0 || len(f.created) != 1 || !strings.HasSuffix(f.created[0], "Адаптер GitLab в этой версии не проверен.") {
+	code, _, stderr := run(t, ghMain, publishArgs(d, "--second-ci-skipped")...)
+	if code != 0 || len(f.created) != 1 {
 		t.Fatalf("код %d, создано %q, stderr %q", code, f.created, stderr)
+	}
+	if !strings.HasSuffix(f.created[0], "\n\nАдаптер GitLab в этой версии не проверен.") || strings.Contains(f.created[0], "\n\n\n") {
+		t.Fatalf("текст релиза: %q", f.created[0])
 	}
 }

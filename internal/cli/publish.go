@@ -83,7 +83,7 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 	}
 
 	if *secondSkipped {
-		notes += "\n\n" + secondCINote
+		notes = strings.TrimRight(notes, "\n") + "\n\n" + secondCINote
 	}
 
 	if *dryRun {

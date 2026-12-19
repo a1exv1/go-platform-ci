@@ -150,7 +150,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-          SECOND_CI_SKIPPED: ${{ inputs.skip-second-ci }}
+          SECOND_CI_SKIPPED: ${{ inputs.skip-second-ci && inputs.second-ci-url != '' }}
         run: task --trusted-hosts "$TRUSTED_HOSTS" release-publish VERSION="$VERSION" SECOND_CI_SKIPPED="$SECOND_CI_SKIPPED"
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles('.ci-out/summary/release.md') != '' }}
