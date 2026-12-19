@@ -32,6 +32,15 @@ tasks:
     cmds:
       - go test -tags integration -count=1 -run 'TestFixture' ./internal/fixtures/
 
+  test-contract:
+    desc: >-
+      Сверка .ci-out/ задач фикстур самопроверки с эталоном tests/ci-out.golden (задача contract в ci.yml
+      и .gitlab-ci.yml). CI — github или gitlab; DIR — каталог артефактов (относительный — от корня репозитория)
+    requires:
+      vars: [CI, DIR]
+    cmds:
+      - go test -count=1 -run 'TestRuntime' ./internal/contract/ -args -ci={{shellQuote .CI}} -dir={{shellQuote .DIR}}
+
   test-renovate:
     desc: Сухой прогон Renovate и статические проверки пресетов (тег renovate; нужны Node.js 24.10+ и сеть)
     cmds:

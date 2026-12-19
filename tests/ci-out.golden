@@ -1,0 +1,52 @@
+# Эталон .ci-out/ задач фикстур в самопроверке обоих CI (ADR 0005, решение 5; формат —
+# internal/contract). Строка: <фикстура> <задача> <путь> [KEY]; путь — относительно .ci-out/;
+# «?» в конце пути — необязательный файл; only:<ci> — строка только для одного CI, с причиной.
+# Задачи, которые ничего не пишут в .ci-out/ (version-check, tidy, generate, vuln, arch-lint),
+# строк не имеют: любой их файл — лишний. Получен прогоном задач фикстур (task test-fixtures).
+# Каждый путь и ключ есть в таблице контракта README (TestGoldenMatchesREADME).
+
+# Ключи platform-ci env (задача contract запускает его в окружении CI).
+- env stdout PLATFORM_CI_HOST
+- env stdout PLATFORM_CI_SERVER_URL
+- env stdout PLATFORM_CI_REPOSITORY
+- env stdout PLATFORM_CI_BRANCH
+- env stdout PLATFORM_CI_TAG
+- env stdout PLATFORM_CI_SHA
+- env stdout PLATFORM_CI_IS_PR
+- env stdout PLATFORM_CI_BASE_BRANCH
+- env stdout PLATFORM_CI_REGISTRY_IMAGE
+
+# Библиотека (tests/go-library, артефакты library-*).
+go-library lint lint.sarif
+go-library lint lint.codeclimate.json
+go-library test junit.xml
+go-library test coverage.out
+go-library test coverage.xml
+go-library test summary/test.md
+go-library test-integration junit-integration.xml
+go-library test-integration summary/test-integration.md
+only:github go-library test-integration integration.env  # на GitLab задачи has-integration нет: условие — rules:exists
+only:github go-library test-integration integration.env PLATFORM_CI_HAS_INTEGRATION  # то же
+
+# Сервис (tests/go-service, артефакты service-* и platform-upgrade).
+go-service lint lint.sarif
+go-service lint lint.codeclimate.json
+go-service test junit.xml
+go-service test coverage.out
+go-service test coverage.xml
+go-service test summary/test.md
+only:github go-service test-integration integration.env  # на GitLab задачи has-integration нет: условие — rules:exists
+only:github go-service test-integration integration.env PLATFORM_CI_HAS_INTEGRATION  # то же
+only:github go-service test-integration summary/test-integration.md  # у сервиса нет *_integration_test.go: на GitLab задача integration не создаётся (rules:exists), на GitHub — пропуск со сводкой
+only:gitlab go-service proto summary/proto-breaking.md  # на GitHub шаг proto-breaking только в PR, на GitLab задача вне MR пропускает его со сводкой (в зеркале MR нет)
+go-service image image.env
+go-service image image.env PLATFORM_CI_IMAGE
+go-service image image.env PLATFORM_CI_IMAGE_TAG
+go-service image image.env PLATFORM_CI_BUILD_VERSION
+go-service image image.env PLATFORM_CI_PUSHED
+go-service image summary/image.md
+go-service platform-upgrade platform-upgrade.env
+go-service platform-upgrade platform-upgrade.env PLATFORM_CI_TEMPLATE_CURRENT
+go-service platform-upgrade platform-upgrade.env PLATFORM_CI_TEMPLATE_LATEST
+go-service platform-upgrade platform-upgrade.env PLATFORM_CI_TEMPLATE_UPGRADE
+go-service platform-upgrade summary/platform-upgrade.md
