@@ -487,29 +487,50 @@ func assertEachDepOnce(t *testing.T, root string, flat []extracted) {
 			t.Errorf("%s: %s %s извлекают несколько менеджеров: %v", k.file, k.name, k.value, m)
 		}
 	}
-	// В шаблонах и .gitlab-ci.yml regex-извлечений в файле ровно столько, сколько строк с аннотацией
-	// (`# renovate:` и `# renovate-pair:`; пара — одна зависимость).
+	// Файлы берём с диска, а не из результата Renovate: файл без извлечений тоже проверяется (0 == 0).
 	perFile := map[string]int{}
 	for k, n := range regexN {
 		perFile[k.file] += n
 	}
-	for _, e := range flat {
-		f := e.file
-		if !strings.HasPrefix(f, "templates/") && f != ".gitlab-ci.yml" {
-			continue
-		}
-		if _, ok := perFile[f]; !ok {
-			perFile[f] = 0
+	files := []string{".gitlab-ci.yml"}
+	entries, err := os.ReadDir(filepath.Join(root, "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		files = append(files, "templates/"+e.Name())
+	}
+	texts := map[string]string{}
+	for _, f := range files {
+		texts[f] = readFile(t, filepath.Join(root, f))
+	}
+	for _, msg := range regexCountMismatches(files, texts, perFile) {
+		t.Error(msg)
+	}
+}
+
+var renovateAnnotation = regexp.MustCompile(`#\s*renovate(-pair)?:`)
+
+// regexCountMismatches: в каждом файле regex-извлечений ровно столько, сколько строк с аннотацией
+// (`# renovate:` и `# renovate-pair:`; пара — одна зависимость).
+func regexCountMismatches(files []string, texts map[string]string, extracted map[string]int) []string {
+	var out []string
+	for _, f := range files {
+		if want := len(renovateAnnotation.FindAllString(texts[f], -1)); extracted[f] != want {
+			out = append(out, fmt.Sprintf("%s: regex извлёк %d зависимостей, строк с аннотацией %d", f, extracted[f], want))
 		}
 	}
-	annotation := regexp.MustCompile(`#\s*renovate(-pair)?:`)
-	for f, n := range perFile {
-		if !strings.HasPrefix(f, "templates/") && f != ".gitlab-ci.yml" {
-			continue
-		}
-		if want := len(annotation.FindAllString(readFile(t, filepath.Join(root, f)), -1)); n != want {
-			t.Errorf("%s: regex извлёк %d зависимостей, строк с аннотацией %d", f, n, want)
-		}
+	return out
+}
+
+// Негативная проверка: аннотация, которую regex не извлёк, обнаруживается.
+func TestRenovateCountMismatchDetected(t *testing.T) {
+	texts := map[string]string{"x.yml": "A: \"1\" # renovate: datasource=go depName=x\nB: 2\n"}
+	if len(regexCountMismatches([]string{"x.yml"}, texts, nil)) != 1 {
+		t.Error("файл с аннотацией и нулём извлечений не обнаружен")
+	}
+	if len(regexCountMismatches([]string{"x.yml"}, texts, map[string]int{"x.yml": 1})) != 0 {
+		t.Error("ложное срабатывание при совпадении")
 	}
 }
 
