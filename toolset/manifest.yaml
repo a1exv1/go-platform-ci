@@ -1,0 +1,57 @@
+# Манифест инструментов platform-ci. Строка version и строка checksums_sha256 стоят рядом:
+# Renovate обновляет их одним изменением (github-release-attachments, currentDigest).
+tools:
+  - name: gotestsum
+    repo: gotestyourself/gotestsum
+    version: v1.13.0 # renovate-pair: datasource=github-release-attachments depName=gotestyourself/gotestsum
+    checksums_sha256: 458ffc57425448884ed0bd9b5cb397a5fc95d7290b2cd379378916ebb36f8c72
+    checksums: gotestsum-{{.Version}}-checksums.txt
+    asset: gotestsum_{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    binary: gotestsum
+    go_package: gotest.tools/gotestsum
+
+  - name: golangci-lint
+    repo: golangci/golangci-lint
+    version: v2.16.0 # renovate-pair: datasource=github-release-attachments depName=golangci/golangci-lint
+    checksums_sha256: 0a5ac511a2cc975ef51a0f7f488fad2a4b8a4b9ad0171456ea9d020f1c7f00b8
+    checksums: golangci-lint-{{.Version}}-checksums.txt
+    asset: golangci-lint-{{.Version}}-{{.OS}}-{{.Arch}}.tar.gz
+    binary: golangci-lint-{{.Version}}-{{.OS}}-{{.Arch}}/golangci-lint
+    go_package: github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+
+  - name: go-arch-lint
+    repo: fe3dback/go-arch-lint
+    version: v1.19.3 # renovate-pair: datasource=github-release-attachments depName=fe3dback/go-arch-lint
+    checksums_sha256: 6fdb865c677e8b564e7d1d72524adf0d0fe248d24bf9f7365c918026a161abc0
+    checksums: checksums.txt
+    asset: go-arch-lint_{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    binary: go-arch-lint
+    go_package: github.com/fe3dback/go-arch-lint
+
+  - name: buf
+    repo: bufbuild/buf
+    version: v1.76.0 # renovate-pair: datasource=github-release-attachments depName=bufbuild/buf
+    checksums_sha256: 48e212bf9472f6009a720b23b4d10d9ec08eb10e600cce724431aa91d501984f
+    checksums: sha256.txt
+    asset: buf-{{.OS}}-{{.Arch}}.tar.gz
+    os: {linux: Linux, darwin: Darwin}
+    arch: {amd64: x86_64, arm64: aarch64}
+    platforms:
+      darwin/arm64: {arch: arm64}
+    binary: buf/bin/buf
+    go_package: github.com/bufbuild/buf/cmd/buf
+
+  - name: ko
+    repo: ko-build/ko
+    version: v0.19.2 # renovate-pair: datasource=github-release-attachments depName=ko-build/ko
+    checksums_sha256: d29f292e77941d05a1984d710cd641553691c0a87d3750eed4277c579c40f4d7
+    checksums: checksums.txt
+    asset: ko_{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    os: {linux: Linux, darwin: Darwin}
+    arch: {amd64: x86_64}
+    binary: ko
+    go_package: github.com/google/ko
+
+  - name: govulncheck
+    version: v1.11.0 # renovate: datasource=go depName=golang.org/x/vuln
+    go_package: golang.org/x/vuln/cmd/govulncheck
