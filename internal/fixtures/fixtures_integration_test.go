@@ -160,7 +160,7 @@ func TestFixtureLibrary(t *testing.T) {
 	})
 	t.Run("has-integration печатает false без интеграционных тестов", func(t *testing.T) {
 		c := makeCopy(t, "go-library")
-		_ = filepath.WalkDir(c, func(p string, d os.DirEntry, _ error) error {
+		_ = filepath.WalkDir(c, func(p string, _ os.DirEntry, _ error) error {
 			if strings.HasSuffix(p, "_integration_test.go") {
 				_ = os.Remove(p)
 			}

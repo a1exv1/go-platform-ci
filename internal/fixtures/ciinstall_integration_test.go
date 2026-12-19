@@ -22,7 +22,7 @@ import (
 )
 
 // Ветка скачивания ci-install и ci-install-service (удалённый include) на локальном include:
-// CI_INSTALL_REF заменяет ?ref=, CI_RELEASES_URL — адрес httptest вместо GitHub Releases.
+// PLATFORM_CI_INSTALL_REF заменяет ?ref=, PLATFORM_CI_RELEASES_URL — адрес httptest вместо GitHub Releases.
 
 const ciInstallTag = "v9.9.9"
 
@@ -79,10 +79,28 @@ type releaseServer struct {
 
 func newReleaseServer(t *testing.T, files map[string][]byte) *releaseServer {
 	t.Helper()
+	return newFlakyReleaseServer(t, files, nil)
+}
+
+// newFlakyReleaseServer — releaseServer, который на первые fails[путь] запросов пути отвечает 503.
+func newFlakyReleaseServer(t *testing.T, files map[string][]byte, fails map[string]int) *releaseServer {
+	t.Helper()
 	s := &releaseServer{}
+	var mu sync.Mutex
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.requests.Add(1)
-		b, ok := files[strings.TrimPrefix(r.URL.Path, "/")]
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		mu.Lock()
+		fail := fails[path] > 0
+		if fail {
+			fails[path]--
+		}
+		mu.Unlock()
+		if fail {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		b, ok := files[path]
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -95,7 +113,7 @@ func newReleaseServer(t *testing.T, files map[string][]byte) *releaseServer {
 
 // ciInstallProject — каталог проекта с go.yml и service.yml рабочей копии (локальный include) и
 // каталог с подложенным go: он пишет аргументы в файл go.log проекта; при FAKE_GO_INSTALL=1 кладёт
-// в $GOBIN platform-ci, печатающий CI_INSTALL_REF, иначе падает.
+// в $GOBIN platform-ci, печатающий PLATFORM_CI_INSTALL_REF, иначе падает.
 func ciInstallProject(t *testing.T) (dir string, env []string) {
 	t.Helper()
 	root := repoRoot(t)
@@ -124,7 +142,7 @@ exit 1
 		"PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"FAKE_GO_LOG=" + filepath.Join(dir, "go.log"),
 		// Окружение процесса перекрывает переменные Task: служебные переменные задаются только в тесте.
-		"CI_INSTALL_REF=", "CI_RELEASES_URL=",
+		"PLATFORM_CI_INSTALL_REF=", "PLATFORM_CI_RELEASES_URL=",
 	}
 	return dir, env
 }
@@ -166,7 +184,7 @@ func TestCIInstallDownload(t *testing.T) {
 	for _, task := range []string{"ci-install", "ci-install-service"} {
 		t.Run(task, func(t *testing.T) {
 			dir, env := ciInstallProject(t)
-			args := []string{"-d", dir, task, "CI_INSTALL_REF=" + ciInstallTag, "CI_RELEASES_URL=" + srv.URL}
+			args := []string{"-d", dir, task, "PLATFORM_CI_INSTALL_REF=" + ciInstallTag, "PLATFORM_CI_RELEASES_URL=" + srv.URL}
 			before := srv.requests.Load()
 			out, err := run(t, dir, env, "task", args...)
 			expect(t, true, out, err)
@@ -200,7 +218,7 @@ func TestCIInstallBadHash(t *testing.T) {
 		ciInstallTag + "/" + name:       bin,
 	})
 	dir, env := ciInstallProject(t)
-	out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "CI_INSTALL_REF="+ciInstallTag, "CI_RELEASES_URL="+srv.URL)
+	out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL)
 	expect(t, false, out, err)
 	for _, s := range []string{"ожидался " + want, "получен " + sha256Hex(bin)} {
 		if !strings.Contains(out, s) {
@@ -222,9 +240,10 @@ func TestCIInstall404(t *testing.T) {
 	}
 	for c, files := range cases {
 		t.Run(c, func(t *testing.T) {
+			t.Parallel() // каждый 404 повторяется curl около 6 с
 			srv := newReleaseServer(t, files)
 			dir, env := ciInstallProject(t)
-			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "CI_INSTALL_REF="+ciInstallTag, "CI_RELEASES_URL="+srv.URL)
+			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL)
 			expect(t, false, out, err)
 			if !strings.Contains(out, "ci-install: не удалось скачать "+srv.URL+"/"+ciInstallTag+"/") {
 				t.Errorf("в выводе нет адреса нескачанного файла:\n%s", tail(out, 10))
@@ -243,7 +262,7 @@ func TestCIInstallNonTag(t *testing.T) {
 		t.Run(ref, func(t *testing.T) {
 			dir, env := ciInstallProject(t)
 			env = append(env, "FAKE_GO_INSTALL=1", "FAKE_GO_VERSION="+ref)
-			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "CI_INSTALL_REF="+ref, "CI_RELEASES_URL="+srv.URL)
+			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ref, "PLATFORM_CI_RELEASES_URL="+srv.URL)
 			expect(t, true, out, err)
 			line := "ci-install: platform-ci@" + ref + " — go install (ссылка не тег выпуска)"
 			if !strings.Contains(out, line) {
@@ -264,15 +283,16 @@ func TestCIInstallNonTag(t *testing.T) {
 }
 
 // Платформа — из uname (подложенного в PATH): имена вложений четырёх платформ, для прочих — go install
-// и строка лога. Содержимое вложения не запускается, поэтому годятся любые байты с верным хешем.
+// и строка лога. Содержимое вложения не запускается: у каждой платформы оно своё (имя вложения),
+// поэтому проверка содержимого ловит ошибку сопоставления uname с именем.
 func TestCIInstallPlatform(t *testing.T) {
 	t.Parallel()
-	asset := []byte("binary")
 	files := map[string][]byte{}
 	var sums strings.Builder
 	for _, p := range []string{"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"} {
-		files[ciInstallTag+"/platform-ci_"+p] = asset
-		fmt.Fprintf(&sums, "%s  platform-ci_%s\n", sha256Hex(asset), p)
+		name := "platform-ci_" + p
+		files[ciInstallTag+"/"+name] = []byte(name)
+		fmt.Fprintf(&sums, "%s  %s\n", sha256Hex([]byte(name)), name)
 	}
 	files[ciInstallTag+"/checksums.txt"] = []byte(sums.String())
 	srv := newReleaseServer(t, files)
@@ -298,12 +318,12 @@ func TestCIInstallPlatform(t *testing.T) {
 				}
 			}
 			env = append(env, "FAKE_GO_INSTALL=1", "FAKE_GO_VERSION="+ciInstallTag)
-			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "CI_INSTALL_REF="+ciInstallTag, "CI_RELEASES_URL="+srv.URL)
+			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL)
 			expect(t, true, out, err)
 			got := readFile(t, filepath.Join(dir, ".bin", "platform-ci"))
 			if c.want != "" {
 				assertGoNotCalled(t, dir)
-				if got != string(asset) {
+				if got != c.want {
 					t.Errorf(".bin/platform-ci = %q, ожидалось вложение %s", got, c.want)
 				}
 				return
@@ -318,6 +338,103 @@ func TestCIInstallPlatform(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Временный сбой (503) повторяется: со второй попытки файл скачан, установка успешна.
+func TestCIInstallRetry(t *testing.T) {
+	t.Parallel()
+	name := releaseAssetName(t)
+	bin := releaseBinary(t)
+	srv := newFlakyReleaseServer(t, map[string][]byte{
+		ciInstallTag + "/checksums.txt": fmt.Appendf(nil, "%s  %s\n", sha256Hex(bin), name),
+		ciInstallTag + "/" + name:       bin,
+	}, map[string]int{ciInstallTag + "/checksums.txt": 1, ciInstallTag + "/" + name: 1})
+	dir, env := ciInstallProject(t)
+	out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL)
+	expect(t, true, out, err)
+	assertGoNotCalled(t, dir)
+	if n := srv.requests.Load(); n != 4 {
+		t.Errorf("запросов к выпуску %d, ожидалось 4 (по 503 и повтору на файл)", n)
+	}
+	if got, err := run(t, dir, nil, filepath.Join(dir, ".bin", "platform-ci"), "version"); err != nil || strings.TrimSpace(got) != ciInstallTag {
+		t.Fatalf(".bin/platform-ci version = %q (err=%v), ожидалось %s", got, err, ciInstallTag)
+	}
+}
+
+// Строка для вложения в checksums.txt должна быть ровно одна: дубль и отсутствие — ошибка.
+func TestCIInstallChecksumsLine(t *testing.T) {
+	t.Parallel()
+	name := releaseAssetName(t)
+	bin := releaseBinary(t)
+	sum := sha256Hex(bin)
+	cases := map[string]string{
+		"duplicate": fmt.Sprintf("%s  %s\n%s  %s\n", sum, name, sum, name),
+		"missing":   fmt.Sprintf("%s  platform-ci_other_arch\n", sum),
+	}
+	for c, sums := range cases {
+		t.Run(c, func(t *testing.T) {
+			srv := newReleaseServer(t, map[string][]byte{
+				ciInstallTag + "/checksums.txt": []byte(sums),
+				ciInstallTag + "/" + name:       bin,
+			})
+			dir, env := ciInstallProject(t)
+			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL)
+			expect(t, false, out, err)
+			if want := "нет ровно одной строки для " + name; !strings.Contains(out, want) {
+				t.Errorf("в выводе нет %q:\n%s", want, tail(out, 10))
+			}
+			assertGoNotCalled(t, dir)
+			assertNotInstalled(t, dir)
+		})
+	}
+}
+
+// Без sha256sum в PATH хеш считает shasum -a 256 (macOS). Задача идёт с минимальным PATH: ссылки на
+// нужные утилиты и обёртка shasum, которая отмечает вызов. Адрес выпусков — с завершающим «/»:
+// без trimSuffix запрос ушёл бы на //<тег>/ и получил 404.
+func TestCIInstallShasum(t *testing.T) {
+	t.Parallel()
+	name := releaseAssetName(t)
+	bin := releaseBinary(t)
+	srv := newReleaseServer(t, map[string][]byte{
+		ciInstallTag + "/checksums.txt": fmt.Appendf(nil, "%s  %s\n", sha256Hex(bin), name),
+		ciInstallTag + "/" + name:       bin,
+	})
+	dir, env := ciInstallProject(t)
+	bins := t.TempDir()
+	for _, tool := range []string{"sh", "mkdir", "mktemp", "rm", "uname", "tr", "curl", "awk", "chmod", "mv"} {
+		if err := os.Symlink(lookPath(t, tool), filepath.Join(bins, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Настоящий shasum, если есть; иначе (раннер Linux без perl-shasum) — sha256sum с тем же выводом.
+	impl := `[ "$1 $2" = "-a 256" ] || exit 2; shift 2; exec ` + shellQuote(lookPath(t, "sha256sum")) + ` "$@"`
+	if p, err := exec.LookPath("shasum"); err == nil {
+		impl = "exec " + shellQuote(p) + ` "$@"`
+	}
+	log := filepath.Join(dir, "shasum.log")
+	wrapper := "#!/bin/sh\necho \"$*\" >>" + shellQuote(log) + "\n" + impl + "\n"
+	if err := os.WriteFile(filepath.Join(bins, "shasum"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, e := range env {
+		if strings.HasPrefix(e, "PATH=") {
+			env[i] = "PATH=" + bins
+		}
+	}
+	out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL+"/")
+	expect(t, true, out, err)
+	if got := readFile(t, log); !strings.HasPrefix(got, "-a 256 ") {
+		t.Errorf("shasum вызван с %q, ожидалось -a 256 <файл>", got)
+	}
+	if got, err := run(t, dir, nil, filepath.Join(dir, ".bin", "platform-ci"), "version"); err != nil || strings.TrimSpace(got) != ciInstallTag {
+		t.Fatalf(".bin/platform-ci version = %q (err=%v), ожидалось %s", got, err, ciInstallTag)
+	}
+}
+
+// shellQuote — строка в одинарных кавычках для sh.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // ci-install (go.yml) и ci-install-service (service.yml) — один текст с точностью до имени задачи,
@@ -342,7 +459,7 @@ func TestCIInstallSameInBothTaskfiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.ReplaceAll(string(b), name+":", "ci-install:"), tf.Vars["CI_RELEASES_URL"]
+		return strings.ReplaceAll(string(b), name+":", "ci-install:"), tf.Vars["PLATFORM_CI_RELEASES_URL"]
 	}
 	goTask, goURL := load("go.yml", "ci-install")
 	svcTask, svcURL := load("service.yml", "ci-install-service")
@@ -350,6 +467,6 @@ func TestCIInstallSameInBothTaskfiles(t *testing.T) {
 		t.Errorf("тела задач различаются:\n--- go.yml ci-install\n%s\n--- service.yml ci-install-service\n%s", goTask, svcTask)
 	}
 	if goURL == nil || !reflect.DeepEqual(goURL, svcURL) {
-		t.Errorf("CI_RELEASES_URL: go.yml %v, service.yml %v", goURL, svcURL)
+		t.Errorf("PLATFORM_CI_RELEASES_URL: go.yml %v, service.yml %v", goURL, svcURL)
 	}
 }

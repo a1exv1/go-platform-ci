@@ -12,8 +12,8 @@ vars:
   # Адреса репозитория ci (GitHub и зеркало GitLab) — единственное место значения по умолчанию.
   CI_REPOS: "https://github.com/a1exv1/go-platform-ci,https://gitlab.com/a1exv1/go-platform-ci"
   # Адрес вложений выпусков ci (задача ci-install): <адрес>/<тег>/<файл>. Перекрывается переменной
-  # CI_RELEASES_URL — для теста и будущего зеркала выпусков.
-  CI_RELEASES_URL: '{{default "https://github.com/a1exv1/go-platform-ci/releases/download" .CI_RELEASES_URL}}'
+  # PLATFORM_CI_RELEASES_URL — для теста и будущего зеркала выпусков.
+  PLATFORM_CI_RELEASES_URL: '{{default "https://github.com/a1exv1/go-platform-ci/releases/download" .PLATFORM_CI_RELEASES_URL}}'
 
 tasks:
   ci-install:
@@ -24,10 +24,10 @@ tasks:
     run: once
     silent: true
     vars:
-      # Служебная CI_INSTALL_REF (только для тестов) заменяет ref из ?ref= и включает ветку удалённого
+      # Служебная PLATFORM_CI_INSTALL_REF (только для тестов) заменяет ref из ?ref= и включает ветку удалённого
       # include при локальном. У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
-      CI_REMOTE: '{{if or .CI_INSTALL_REF (not .TASKFILE_DIR)}}true{{end}}'
-      CI_REF: '{{if .CI_INSTALL_REF}}{{.CI_INSTALL_REF}}{{else if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+      CI_REMOTE: '{{if or .PLATFORM_CI_INSTALL_REF (not .TASKFILE_DIR)}}true{{end}}'
+      CI_REF: '{{if .PLATFORM_CI_INSTALL_REF}}{{.PLATFORM_CI_INSTALL_REF}}{{else if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
       # Тег выпуска решается здесь, а не в shell: в Go-регулярке $ — конец всей строки, перевод строки не пройдёт.
       CI_TAG: '{{if regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" .CI_REF}}true{{end}}'
     status:
@@ -64,10 +64,11 @@ tasks:
         if [ -z "$reason" ]; then
           # Выпуск ci неизменяемый, скачивание без токена. Любой сбой — ошибка, go install не вызывается.
           name=platform-ci_${os}_${arch}
-          base={{shellQuote .CI_RELEASES_URL}}/$ref
-          # Без --retry: curl 8.14 (macOS) с --retry после 404 или отказа соединения возвращает код 0.
+          base={{shellQuote (trimSuffix "/" .PLATFORM_CI_RELEASES_URL)}}/$ref
+          # Повторы — только с --retry-all-errors: curl 8.14 (macOS) с одним --retry после 404 или отказа
+          # соединения возвращает код 0. С --retry-all-errors код верный, повторяется и 404 (около 6 с).
           for f in checksums.txt "$name"; do
-            curl -fsSL -o "$tmp/$f" "$base/$f" || {
+            curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/$f" "$base/$f" || {
               echo "ci-install: не удалось скачать $base/$f" >&2
               exit 1
             }
