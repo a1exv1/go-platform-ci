@@ -292,6 +292,29 @@ func TestFixtureLibrary(t *testing.T) {
 	})
 }
 
+// TestFixtureIgnoresGoCache — компоненты GitLab держат кеш модулей и сборки Go в каталоге проекта
+// (.go/mod, .go/cache). Мусор там не должен попадать в lint, test, tidy-check и generate-check.
+func TestFixtureIgnoresGoCache(t *testing.T) {
+	c := makeCopy(t, "go-library")
+	// .gitignore потребителя на GitLab: .ci-out/ и .go/ (README).
+	writeFile(t, filepath.Join(c, ".gitignore"), ".bin/\n.golangci.yml\n.ci-out/\n.task/\n.go/\n")
+	gitCommit(t, c, "gitignore")
+	for _, d := range []string{filepath.Join(".go", "mod", "x"), filepath.Join(".go", "cache")} {
+		if err := os.MkdirAll(filepath.Join(c, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(c, ".go", "mod", "x", "bad.go"), "package x\n\nfunc broken( {\n")
+	writeFile(t, filepath.Join(c, ".go", "cache", "junk"), "junk\n")
+	// generate-check первым: он проверяет, что в дереве нет неотслеживаемых файлов.
+	for _, name := range []string{"generate-check", "tidy-check", "lint", "test"} {
+		t.Run(name, func(t *testing.T) {
+			out, err := task(t, c, name)
+			expect(t, true, out, err)
+		})
+	}
+}
+
 func TestFixtureService(t *testing.T) {
 	root := repoRoot(t)
 	service := filepath.Join(root, "tests", "go-service")

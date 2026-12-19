@@ -1,0 +1,85 @@
+# Компонент GitLab CI/CD выпуска версии по кнопке — пара к .github/workflows/release.yml: сначала
+# проверки, потом тег и релиз GitLab. Тег, попавший в proxy.golang.org, заменить нельзя, поэтому
+# тег создаётся только после того, как все проверки пайплайна прошли, и только этой задачей.
+#
+# Подключение (.gitlab-ci.yml, вместе с go-library или go-service той же версии):
+#   include:
+#     - component: gitlab.com/a1exv1/go-platform-ci/release@vX.Y.Z
+#
+# Задача release — ручная (when: manual) в пайплайне ветки по умолчанию (не MR, не расписание);
+# версия — переменная VERSION, вводится при запуске задачи. Шлюз проверок — стадия .post без needs:
+# при упавшей или отменённой проверке задача пропускается и не запускается (упавшая проверка с
+# allow_failure: true выпуск не блокирует). Кнопка на устаревшем пайплайне main: release-check
+# отказывает — ветка ушла вперёд. Тег создаётся токеном задачи (CI_JOB_TOKEN) и сам запускает
+# пайплайн тега. Защита — защищённая main и теги v* (Maintainers).
+#
+# Порядок выпуска: раздел «## [X.Y.Z] - <дата UTC>» и ссылки внизу CHANGELOG.md попадают в main
+# через MR, пайплайн main зелёный, затем запуск задачи release с VERSION=vX.Y.Z.
+spec:
+  inputs:
+    proxy-check:
+      description: >-
+        До создания тега proxy.golang.org должен отдать модуль по SHA коммита (false — для приватных
+        репозиториев: прокси их не видит)
+      type: boolean
+      default: true
+    go-version:
+      description: Версия Go для platform-ci
+      default: "1.27.5" # renovate: datasource=golang-version depName=golang
+    trusted-hosts:
+      description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
+      default: github.com
+---
+# Общее для задач Go всех компонентов — так же, как в go-library.yml (одинаково во всех файлах).
+.platform-ci-go:
+  image: golang:$PLATFORM_CI_GO_VERSION
+  variables:
+    GOTOOLCHAIN: local
+    GOMODCACHE: $CI_PROJECT_DIR/.go/mod
+    GOCACHE: $CI_PROJECT_DIR/.go/cache
+    GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
+    PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate: datasource=github-release-attachments depName=go-task/task
+    PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
+  cache:
+    key:
+      files: ["**/go.sum"]
+    paths: [.go/]
+  before_script:
+    - uname -m
+    - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
+    - echo "$PLATFORM_CI_TASK_SHA256  /tmp/task_linux_amd64.tar.gz" >/tmp/task_linux_amd64.sha256
+    - sha256sum -c /tmp/task_linux_amd64.sha256
+    - tar -xzf /tmp/task_linux_amd64.tar.gz -C /usr/local/bin task
+    - cd "$PLATFORM_CI_WORKING_DIRECTORY"
+  artifacts:
+    name: $CI_JOB_NAME_SLUG
+    when: always
+    expire_in: 1 week
+    paths:
+      - $PLATFORM_CI_WORKING_DIRECTORY/.ci-out/
+
+# Проверки и выпуск — задачи release-check и release-publish общего Taskfile (CLI platform-ci
+# версии из ?ref=): ветка, теги (git ls-remote), CHANGELOG, прокси и релиз — через API GitLab.
+# Проверки CI на коммите (--ci-workflow) не нужны: их дают стадии этого пайплайна.
+release:
+  extends: .platform-ci-go
+  stage: .post
+  interruptible: false
+  # Выпуски одного проекта идут по очереди.
+  resource_group: platform-ci-release
+  variables:
+    PLATFORM_CI_GO_VERSION: $[[ inputs.go-version ]]
+    PLATFORM_CI_WORKING_DIRECTORY: .
+    PLATFORM_CI_TRUSTED_HOSTS: $[[ inputs.trusted-hosts ]]
+    PLATFORM_CI_PROXY_CHECK: $[[ inputs.proxy-check ]]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: false
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" release-check VERSION="$VERSION" BRANCH=main RELEASE_PROXY_CHECK="$PLATFORM_CI_PROXY_CHECK"
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" release-publish VERSION="$VERSION"

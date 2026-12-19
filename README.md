@@ -159,9 +159,10 @@ linters:
 .golangci.yml
 .ci-out/
 .task/
+.go/
 ```
 
-`.bin/` — `platform-ci`, golangci-lint и служебные файлы, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile. Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
+`.bin/` — `platform-ci`, golangci-lint и служебные файлы, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile, `.go/` — кеш модулей и сборки Go в компонентах GitLab (`GOMODCACHE`, `GOCACHE` в каталоге проекта; задачи его не видят). Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
 
 Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт общий Taskfile.
 
