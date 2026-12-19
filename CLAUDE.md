@@ -3,9 +3,10 @@
 `github.com/a1exv1/go-platform-ci` — единое место, где задаётся всё, что должно одинаково и централизованно обновляться во всех репозиториях платформы: в библиотеках `github.com/a1exv1/go-platform-core`, `go-platform-httpserver`, `go-platform-pg` и в сервисах из шаблона `go-platform-template`. Хостинг — публичный GitHub. Сюда входят:
 - CLI `platform-ci` на Go (`cmd/platform-ci`, `internal/`): логика платформы, не зависящая от CI;
 - общие Taskfile-модули (`taskfiles/`);
+- компоненты GitLab CI/CD (`templates/`) и корневой `.gitlab-ci.yml` — самопроверка и релиз каталога в зеркале `gitlab.com/a1exv1/go-platform-ci`;
 - эталонная конфигурация golangci-lint в двух слоях — Go-пакет `golangci/` со встроенными YAML;
 - общие пресеты Renovate (`renovate/`);
-- адаптер GitHub Actions — переиспользуемые workflows (`.github/workflows/`);
+- адаптер GitHub Actions — переиспользуемые workflows (`.github/workflows/`), зеркалирование (`mirror.yml`);
 - фикстуры (`tests/`), интеграционные тесты на них (`internal/fixtures/`) и тест тонкости с проверками workflows (`internal/workflows/`).
 
 GitLab — не хостинг этого репозитория, а цель платформы: проекты на ней могут жить в GitLab. Поэтому логика — в CLI и Taskfile, CLI понимает окружение и адреса обоих хостингов, а workflows GitHub только организуют задачи (ADR 0009 шаблона).
@@ -18,7 +19,8 @@ GitLab — не хостинг этого репозитория, а цель п
 2. [docs/adr/0001-verified-stack.md](docs/adr/0001-verified-stack.md) — проверенный стек и версии инструментов.
 3. [docs/adr/0003-cli-delivery.md](docs/adr/0003-cli-delivery.md) — CLI `platform-ci`: доставка, версия, проверка прокси, решения v0.2.
 4. [docs/adr/0004-ci-out-contract.md](docs/adr/0004-ci-out-contract.md) — контракт `.ci-out/`, операции хостинга в CLI, тонкий адаптер и тест тонкости (v0.3).
-5. Документы шаблона (источник — репозиторий `go-platform-template`, копий здесь нет): [conventions.md](https://github.com/a1exv1/go-platform-template/blob/main/docs/platform/conventions.md), ADR [0007](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0007-contracts-vs-golden-path.md) (контракты и золотой путь), [0008](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0008-library-delivery.md) (доставка библиотек), [0009](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0009-ci-portable-layers.md) (переносимые слои CI). При расхождении с ними по устройству `ci` верны спецификации и ADR этого репозитория.
+5. [docs/adr/0005-gitlab-adapter.md](docs/adr/0005-gitlab-adapter.md) — адаптер GitLab, зеркало, самопроверка и контрактный тест (v0.4).
+6. Документы шаблона (источник — репозиторий `go-platform-template`, копий здесь нет): [conventions.md](https://github.com/a1exv1/go-platform-template/blob/main/docs/platform/conventions.md), ADR [0007](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0007-contracts-vs-golden-path.md) (контракты и золотой путь), [0008](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0008-library-delivery.md) (доставка библиотек), [0009](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0009-ci-portable-layers.md) (переносимые слои CI). При расхождении с ними по устройству `ci` верны спецификации и ADR этого репозитория.
 
 ## Правила работы
 
@@ -30,6 +32,7 @@ GitLab — не хостинг этого репозитория, а цель п
 ## Где что лежит
 
 - Спецификации — `docs/superpowers/specs/`, планы — `docs/superpowers/plans/`, решения — `docs/adr/NNNN-<slug>.md`.
+- Компоненты GitLab — `templates/<имя>.yml`; пайплайн зеркала — `.gitlab-ci.yml` (выполняется только в зеркале).
 - Временное — `.scratch/` (не коммитится).
 - Имена файлов — латиницей в kebab-case.
 

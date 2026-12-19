@@ -447,3 +447,48 @@ func TestPublishRuleSymmetry(t *testing.T) {
 		t.Errorf("go-service.yml: if задачи image должен отрицать условие публикации: %s", jobs["image"].If)
 	}
 }
+
+// README описывает правило публикации образа на GitLab теми же условиями, что выражение rules
+// компонента: источники пайплайна, ветка и префикс тега.
+func TestPublishRuleMatchesREADME(t *testing.T) {
+	body := loadComponents(t)["go-service"].Body
+	job, _ := body["$[[ inputs.artifact-prefix ]]image-publish"].(map[string]any)
+	rules, _ := job["rules"].([]any)
+	var rule string
+	for _, r := range rules {
+		m, _ := r.(map[string]any)
+		if s, _ := m["if"].(string); m["when"] == "on_success" && strings.Contains(s, "publish") {
+			rule = s
+		}
+	}
+	if rule == "" {
+		t.Fatal("в image-publish нет правила публикации")
+	}
+	sources := regexp.MustCompile(`\^\(([a-z|]+)\)\$`).FindStringSubmatch(rule)
+	branch := regexp.MustCompile(`\$CI_COMMIT_BRANCH == "([^"]+)"`).FindStringSubmatch(rule)
+	tag := regexp.MustCompile(`\$CI_COMMIT_TAG =~ /\^(\w+)/`).FindStringSubmatch(rule)
+	if sources == nil || branch == nil || tag == nil {
+		t.Fatalf("не удалось разобрать правило публикации: %s", rule)
+	}
+
+	text := readRepoFile(t, "README.md")
+	const head = "Правило публикации образа (`image-publish`"
+	i := strings.Index(text, head)
+	if i < 0 {
+		t.Fatalf("в README нет абзаца %q…", head)
+	}
+	para := text[i:]
+	if j := strings.Index(para, "\n\n"); j >= 0 {
+		para = para[:j]
+	}
+	var want []string
+	for _, src := range strings.Split(sources[1], "|") {
+		want = append(want, "`"+src+"`")
+	}
+	want = append(want, "`"+branch[1]+"`", "`"+tag[1]+"*`", "`publish`")
+	for _, w := range want {
+		if !strings.Contains(para, w) {
+			t.Errorf("в абзаце README о правиле публикации нет %s (правило: %s)\nабзац: %s", w, rule, para)
+		}
+	}
+}

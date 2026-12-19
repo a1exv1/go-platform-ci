@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+Второй тонкий адаптер — компоненты GitLab CI/CD с теми же входами, задачами и файлами `.ci-out/`, что у workflows GitHub; публичное зеркало `gitlab.com/a1exv1/go-platform-ci` и его самопроверка на фикстурах. Решения и проверки на gitlab.com — в ADR 0005.
+
+### Изменено
+
+- `version-check`: ссылка адаптера принимается в двух формах — `job.workflow_ref` GitHub и ссылка компонента GitLab (`<сервер>/<путь>/<компонент>@<тег, SHA или ветка>`). Допустимые адреса `ci` по умолчанию — оба (GitHub и зеркало GitLab, переменная `CI_REPOS` в `taskfiles/go.yml`); адаптеры `ALLOWED_REPOS` больше не передают. Ломающее для форков: форк `ci` с другим адресом не проходит `version-check`, пока не задан `ALLOWED_REPOS`.
+- `release.yml`: служебные входы `second-ci-url` и `skip-second-ci` — только для выпуска самого `ci` (проверка пайплайна зеркала на SHA выпуска; без проверки в Release добавляется строка «Адаптер GitLab в этой версии не проверен.»).
+- Workflows GitHub выгружают `.ci-out/` артефактом во всех задачах (аддитивно, короткий срок, `if-no-files-found: ignore`).
+- Пресеты Renovate: версии Go, образ `docker` и пара `PLATFORM_CI_TASK_VERSION` + `PLATFORM_CI_TASK_SHA256` в `templates/**` и `.gitlab-ci.yml`; ссылки `include: component` обновляет менеджер `gitlabci`; версия компонента, `?ref=` Taskfile и тег пресета — одна группа `go-platform-ci`.
+
+### Добавлено
+
+- Компоненты GitLab CI/CD `go-library`, `go-service`, `release`, `platform-upgrade` (`templates/`). Задача сборки образа без публикации — `ko-image` (`image` — зарезервированное слово GitLab CI); `artifact-prefix` — префикс имён задач; выпуск — ручная задача `release` в стадии `.post`. Все компоненты одного подключения должны быть одной версии.
+- `forge` для GitLab (статус пайплайна на коммите, создание релиза): `CI_API_V4_URL`, токен `GITLAB_TOKEN` или `CI_JOB_TOKEN`.
+- Подкоманда `platform-ci registry-login` и задача `registry-login`: вход ko в реестр GitLab, пароль через stdin.
+- Зеркало: `mirror.yml` (отправка `main`), задача `mirror` в `release-ci.yml` (отправка и сверка тега), задачи `mirror-push`, `mirror-verify`; корневой `.gitlab-ci.yml` — самопроверка на фикстурах и релиз каталога по тегу.
+- Контрактный тест двух адаптеров: статический (`internal/workflows`; перечень расхождений сверяется с таблицей README) и рантайм-сверка `.ci-out/` фикстур с `tests/ci-out.golden` (`task test-contract`, задача `contract` в `ci.yml` и `.gitlab-ci.yml`).
+- Тест тонкости распространён на `templates/`.
+- README: «Подключение на GitLab», «Перенос проекта между GitHub и GitLab», «Выпуск `ci` с зеркалом».
+
+### Что сделать руками
+
+- Проекты на GitLab: подключить компоненты ссылкой `component: gitlab.com/a1exv1/go-platform-ci/<имя>@vX.Y.Z` (README, «Подключение на GitLab»); `include: remote` не поддерживается.
+- `.gitignore`: добавить `.go/` (кеш модулей и сборки в компонентах GitLab).
+- Форк `ci`: задать `ALLOWED_REPOS` с адресом форка.
+
 ## [0.3.0] - 2026-12-18
 
 Логика CI ушла из YAML в задачи и CLI: задачи пишут отчёты и значения в каталог `.ci-out/` (единый контракт для любого CI), операции хостинга — в CLI, workflows GitHub стали тонкими. Решения — в ADR 0004.

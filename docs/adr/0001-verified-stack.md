@@ -113,6 +113,7 @@
 - **Кеш:** `--offline`, `--clear-cache`.
 - **Установка в CI:** `go-task/setup-task` v2.2.0 (на GitHub сборка `task` из исходников, ~110 с в CI `core`, не нужна).
 - **Не проверено:** как Renovate обновит `?ref=` в `includes` Taskfile. Вероятно, нужен regex в `customManagers`.
+- **Проекты на GitLab:** проверки gitlab.com (Renovate на Free, менеджер `gitlabci`, компоненты) — в [ADR 0005](0005-gitlab-adapter.md).
 
 ## 8. Версии на 2026-12-17
 
