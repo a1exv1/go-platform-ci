@@ -278,6 +278,33 @@ jobs:
 - `.platform.yaml` — верхнеуровневая строка `template: vX.Y.Z` (версия шаблона, из которого создан сервис).
 - Пакет версии сборки: по умолчанию ldflags пишут версию и коммит в переменные `version` и `commit` пакета `github.com/a1exv1/go-platform-core/buildinfo`. Другой пакет задаётся входом `buildinfo-package`.
 
+## Перенос проекта между GitHub и GitLab
+
+Проект переносится между хостингами без переписывания логики: оба адаптера (workflows GitHub и компоненты GitLab) запускают одни и те же задачи Taskfile и принимают одни и те же входы. Отличия — только в таблице ниже; её сверяет с перечнем расхождений тест `internal/workflows`.
+
+| Пара | Что | Сторона | Причина |
+|---|---|---|---|
+| `go-library` | `has-integration` | github | GitLab проверяет наличие интеграционных тестов правилом rules:exists, задача не нужна |
+| `go-library` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
+| `go-library` | `stage` | gitlab | стадии — понятие GitLab; в GitHub порядок задан needs |
+| `go-service` | `registry-login` | gitlab | на GitHub вход в реестр — готовое действие docker/login-action: токен не проходит через CLI |
+| `go-service` | `docker/login-action` | github | вход в ghcr.io готовым действием GitHub вместо task registry-login |
+| `go-service` | `ko-image` | gitlab | задача сборки образа на GitLab называется ko-image: image — зарезервированное слово GitLab CI |
+| `go-service` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
+| `go-service` | `stage` | gitlab | стадии — понятие GitLab; в GitHub порядок задан needs |
+| `go-service` | `stage-publish` | gitlab | стадия публикации образа — понятие GitLab; в GitHub порядок задан needs |
+| `release` | `gh workflow run` | github | запуск workflow на новом теге: push тега от GITHUB_TOKEN запусков не создаёт, а пайплайн тега на GitLab запускается сам |
+| `release` | `release` | gitlab | на GitLab выпуск — одна ручная задача release (обе задачи Taskfile внутри), на GitHub — задачи check и publish |
+| `release` | `version` | github | на GitLab версия — переменная VERSION, вводится при запуске ручной задачи |
+| `release` | `ci-workflow` | github | проверка CI на коммите — только GitHub; на GitLab проверки — стадии этого же пайплайна |
+| `release` | `environment` | github | окружение с защитой и секретами — понятие GitHub; на GitLab защищены ветка main и теги v* |
+| `release` | `dispatch-workflow` | github | запуск workflow на теге — только GitHub; пайплайн тега на GitLab запускается сам |
+| `release` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
+| `release` | `second-ci-url` | github | служебный вход, только выпуск самого ci (второй репозиторий CI) |
+| `release` | `skip-second-ci` | github | служебный вход, только выпуск самого ci (второй репозиторий CI) |
+| `platform-upgrade` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
+| `platform-upgrade` | `stage` | gitlab | стадии — понятие GitLab; в GitHub порядок задан needs |
+
 ## Первый запуск удалённого Taskfile
 
 - При первом запуске (и после каждого изменения удалённого файла, например при смене `?ref=`) Task спрашивает, доверять ли удалённому Taskfile. Ответ «нет» завершает `task` с кодом 104.
