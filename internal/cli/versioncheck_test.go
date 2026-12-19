@@ -62,8 +62,10 @@ func TestVersionCheckDefaultAllowedFromGitLabRef(t *testing.T) {
 	d := t.TempDir()
 	write(t, d, "Taskfile.yml", "includes:\n  go: https://gitlab.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.0\n")
 	glEnv := map[string]string{"GITLAB_CI": "true", "CI_SERVER_URL": "https://gitlab.com", "CI_PROJECT_PATH": "o/lib"}
-	args := []string{"version-check", "--workflow-ref", "gitlab.com/a1exv1/go-platform-ci/go-library@v0.4.0",
-		"--workflow-sha", "abc", "--taskfile", filepath.Join(d, "Taskfile.yml")}
+	args := []string{
+		"version-check", "--workflow-ref", "gitlab.com/a1exv1/go-platform-ci/go-library@v0.4.0",
+		"--workflow-sha", "abc", "--taskfile", filepath.Join(d, "Taskfile.yml"),
+	}
 	if code, stdout, stderr := run(t, glEnv, args...); code != 0 || !strings.Contains(stdout, "версии совпадают") {
 		t.Fatalf("код %d, stdout %q, stderr %q", code, stdout, stderr)
 	}

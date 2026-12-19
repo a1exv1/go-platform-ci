@@ -20,8 +20,10 @@ func glServer(t *testing.T, header string, h http.HandlerFunc) *GitLab {
 	t.Helper()
 	s := httptest.NewServer(h)
 	t.Cleanup(s.Close)
-	return &GitLab{API: s.URL, Project: "a1exv1/go-platform-ci", Token: glToken, TokenHeader: header,
-		Client: &http.Client{Timeout: 2 * time.Second}}
+	return &GitLab{
+		API: s.URL, Project: "a1exv1/go-platform-ci", Token: glToken, TokenHeader: header,
+		Client: &http.Client{Timeout: 2 * time.Second},
+	}
 }
 
 func TestGitLabCIStatus(t *testing.T) {
