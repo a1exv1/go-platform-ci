@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -99,9 +100,14 @@ type fakeReleases struct {
 	published bool
 	log       []string
 	uploaded  map[string]string // имя вложения → тело
+	// mu — обработчики идут в разных горутинах сервера: запрос с таймаутом ещё ждёт,
+	// когда клиент уже шлёт следующий.
+	mu sync.Mutex
 }
 
 func (f *fakeReleases) handler(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	t := f.t
 	entry := r.Method + " " + r.URL.Path
 	if r.URL.RawQuery != "" {
@@ -159,6 +165,8 @@ func (f *fakeReleases) handler(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		case "timeout-after-publish":
+			f.mu.Unlock()
+			defer f.mu.Lock()
 			select {
 			case <-r.Context().Done():
 			case <-time.After(3 * time.Second):
