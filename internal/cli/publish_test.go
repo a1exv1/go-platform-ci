@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a1exv1/go-platform-ci/internal/cienv"
 	"github.com/a1exv1/go-platform-ci/internal/forge"
@@ -386,4 +387,99 @@ func TestPublishAssetsDir(t *testing.T) {
 			t.Fatalf("код %d, вложения %v, stderr %q", code, f.assets, stderr)
 		}
 	})
+}
+
+// noTagWaits убирает паузы между чтениями тега после публикации.
+func noTagWaits(t *testing.T) {
+	t.Helper()
+	old := tagWaits
+	tagWaits = make([]time.Duration, len(old))
+	t.Cleanup(func() { tagWaits = old })
+}
+
+// hiddenTag — git ls-remote, который после создания релиза первые hide чтений не видит тег tag.
+type hiddenTag struct {
+	g       *fakeGit
+	tag     string
+	hide    int
+	created bool
+	reads   int
+}
+
+func (h *hiddenTag) run(ctx context.Context, env []string, args ...string) ([]byte, error) {
+	out, err := h.g.run(ctx, env, args...)
+	if !h.created || args[0] != "ls-remote" {
+		return out, err
+	}
+	h.reads++
+	if h.reads > h.hide {
+		return out, err
+	}
+	var b strings.Builder
+	for line := range strings.Lines(string(out)) {
+		if !strings.HasSuffix(strings.TrimSpace(line), "refs/tags/"+h.tag) {
+			b.WriteString(line)
+		}
+	}
+	return []byte(b.String()), err
+}
+
+func stubHiddenTag(t *testing.T, hide int) (*hiddenTag, *fakeForge) {
+	t.Helper()
+	noTagWaits(t)
+	h := &hiddenTag{g: &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}}, tag: "v0.2.0", hide: hide}
+	old := gitRun
+	gitRun = h.run
+	t.Cleanup(func() { gitRun = old })
+	f := &fakeForge{onCreate: func() { h.g.tags["v0.2.0"] = "abc"; h.created = true }}
+	stubForge(t, f)
+	return h, f
+}
+
+// TestReleasePublishWaitsForTag — ls-remote видит тег не сразу после публикации: чтение повторяется.
+func TestReleasePublishWaitsForTag(t *testing.T) {
+	d := releaseDir(t)
+	h, f := stubHiddenTag(t, 2)
+	code, stdout, stderr := run(t, ghMain, publishArgs(d)...)
+	if code != 0 || len(f.created) != 1 || h.reads != 3 || !strings.Contains(stdout, "выпущен v0.2.0") {
+		t.Fatalf("код %d, чтений %d, stdout %q, stderr %q", code, h.reads, stdout, stderr)
+	}
+}
+
+// TestReleasePublishTagNeverVisible — тег так и не виден: ошибка говорит, что релиз опубликован, и что делать.
+func TestReleasePublishTagNeverVisible(t *testing.T) {
+	d := releaseDir(t)
+	h, _ := stubHiddenTag(t, 100)
+	code, _, stderr := run(t, ghMain, publishArgs(d)...)
+	want := len(tagWaits) + 1
+	if code != 1 || h.reads != want {
+		t.Fatalf("код %d, чтений %d (ожидалось %d), stderr %q", code, h.reads, want, stderr)
+	}
+	for _, s := range []string{"не виден на сервере после 5 попыток", "Релиз опубликован, выпуск не повторяйте", "git ls-remote", "gh workflow run <dispatch-workflow> --ref v0.2.0"} {
+		if !strings.Contains(stderr, s) {
+			t.Errorf("в ошибке нет %q: %q", s, stderr)
+		}
+	}
+}
+
+// TestReleasePublishTagReadFails — ls-remote падает после публикации: повторы, затем ошибка с подсказкой.
+func TestReleasePublishTagReadFails(t *testing.T) {
+	d := releaseDir(t)
+	noTagWaits(t)
+	g := &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}}
+	stubGit(t, g)
+	reads := 0
+	stubForge(t, &fakeForge{onCreate: func() { g.err = errors.New("сеть") }})
+	old := gitRun
+	gitRun = func(ctx context.Context, env []string, args ...string) ([]byte, error) {
+		if g.err != nil {
+			reads++
+		}
+		return g.run(ctx, env, args...)
+	}
+	t.Cleanup(func() { gitRun = old })
+	code, _, stderr := run(t, ghMain, publishArgs(d)...)
+	if code != 1 || reads != len(tagWaits)+1 || !strings.Contains(stderr, "тег не удалось прочитать: git ls-remote: сеть") || !strings.Contains(stderr, "Релиз опубликован") {
+		t.Fatalf("код %d, чтений %d, stderr %q", code, reads, stderr)
+	}
 }

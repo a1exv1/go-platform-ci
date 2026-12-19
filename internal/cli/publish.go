@@ -140,13 +140,17 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 	// Контроль: тег указывает на проверенный коммит. Если тег появился между проверкой и созданием
 	// релиза (вручную или чужим процессом), релиз висит на чужом коммите.
 	r := gitremote.Remote{URL: remote, Auth: gitremote.Auth(ci, env.Getenv, remote), Run: gitRun}
-	got, found, err := r.Commit(ctx, "refs/tags/"+*version)
+	got, found, err := publishedTag(ctx, r, *version)
+	// Релиз уже опубликован: повторный выпуск той же версии невозможен, нужны только проверка и запуск CI на теге.
+	next := fmt.Sprintf("Релиз опубликован, выпуск не повторяйте. Проверьте вручную: git ls-remote %s refs/tags/%s должен дать %s; "+
+		"если так — запустите CI на теге, который не запустился из-за этой ошибки (на GitHub — gh workflow run <dispatch-workflow> --ref %s)",
+		remote, *version, *sha, *version)
 	switch {
 	case err != nil:
-		fail(env, cmd, "релиз %s создан (%s), но тег не удалось прочитать: %v; проверьте вручную, что %s указывает на %s", *version, url, err, *version, *sha)
+		fail(env, cmd, "релиз %s создан (%s), но тег не удалось прочитать: %v. %s", *version, url, err, next)
 		return 1
 	case !found:
-		fail(env, cmd, "релиз %s создан (%s), но тега %s нет на сервере; проверьте вручную", *version, url, *version)
+		fail(env, cmd, "релиз %s создан (%s), но тег %s не виден на сервере после %d попыток. %s", *version, url, *version, len(tagWaits)+1, next)
 		return 1
 	case got != *sha:
 		fail(env, cmd, "тег %s указывает на %s, а не на проверенный %s: релиз %s создан на чужом теге. Нужны ручные действия: удалите релиз (тег, уже попавший в proxy.golang.org, не переиспользуйте) и выпустите следующую версию", *version, got, *sha, *version)
@@ -161,6 +165,37 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 		text += "\n" + secondCINote + "\n"
 	}
 	return writeSummary(env, cmd, *summary, text)
+}
+
+// tagWaits — паузы между чтениями тега после публикации релиза (в сумме 30 с): ls-remote может увидеть
+// тег не сразу. Переменная, чтобы тесты не ждали.
+var tagWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}
+
+// publishedTag читает тег version на сервере, повторяя чтение по tagWaits, пока тег не виден или ls-remote
+// падает. Найденный тег возвращается сразу, даже на другом коммите: это ответ, а не задержка.
+func publishedTag(ctx context.Context, r gitremote.Remote, version string) (sha string, found bool, err error) {
+	for i := 0; ; i++ {
+		sha, found, err = r.Commit(ctx, "refs/tags/"+version)
+		if (err == nil && found) || i == len(tagWaits) || !sleep(ctx, tagWaits[i]) {
+			break
+		}
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("git ls-remote: %w", err)
+	}
+	return sha, found, nil
+}
+
+// sleep ждёт d; false — контекст отменён раньше.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 func writeSummary(env Env, cmd, path, text string) int {
