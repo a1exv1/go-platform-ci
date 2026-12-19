@@ -101,11 +101,8 @@ func (g *GitHub) do(ctx context.Context, method, path string, in, out any) error
 		msg := apiErr.Message
 		if msg == "" {
 			msg = strings.TrimSpace(string(b))
-			if len(msg) > 200 {
-				msg = msg[:200] + "…"
-			}
 		}
-		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, g.scrub(msg))
+		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, scrubTruncate(msg, g.Token))
 	}
 	if out != nil {
 		if err := json.Unmarshal(b, out); err != nil {

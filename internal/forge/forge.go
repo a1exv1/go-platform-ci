@@ -133,3 +133,15 @@ func gitlabAPIFromServer(server string) string {
 	}
 	return s + "/api/v4"
 }
+
+// scrubTruncate убирает token из текста ошибки API и обрезает его до 200 рун.
+// Сначала scrub, потом обрезка: иначе токен на границе утечёт частью; обрезка по рунам не режет UTF-8.
+func scrubTruncate(msg, token string) string {
+	if token != "" {
+		msg = strings.ReplaceAll(msg, token, "***")
+	}
+	if r := []rune(msg); len(r) > 200 {
+		msg = string(r[:200]) + "…"
+	}
+	return msg
+}
