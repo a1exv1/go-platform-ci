@@ -161,15 +161,50 @@ linters:
 
 ### `.gitignore`
 
+Эталон один для всех репозиториев платформы и проектов на ней:
+
 ```gitignore
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Go
+/*.test
+/*.out
+/*.prof
+/vendor/
+go.work
+go.work.sum
+
+# Общий CI платформы
 .bin/
-.golangci.yml
-.ci-out/
 .task/
+.ci-out/
 .go/
+.golangci.yml
+
+# Локальное окружение и секреты
+.env
+.env.*
+!.env.example
+.envrc
+
+# Агенты и личное
+.scratch/
+.superpowers/
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Локальное для репозитория
 ```
 
-`.bin/` — `platform-ci`, golangci-lint и каталог инструментов `.bin/tools`, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile, `.go/` — кеш модулей и сборки Go в компонентах GitLab (`GOMODCACHE`, `GOCACHE` в каталоге проекта; задачи его не видят). Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
+Блок копируется без изменений; своё добавляется только в последний раздел «Локальное для репозитория» (у `ci` там `dist/`). Строки `/*.test`, `/*.out`, `/*.prof` привязаны к корню намеренно: файлы с такими расширениями в подкаталогах (например, тестовые данные `coverage.out`) могут отслеживаться.
+
+Каталоги общего CI: `.bin/` — `platform-ci`, golangci-lint и каталог инструментов `.bin/tools`, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile, `.go/` — кеш модулей и сборки Go в компонентах GitLab (`GOMODCACHE`, `GOCACHE` в каталоге проекта; задачи его не видят). Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
 
 Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт манифест `ci` (при необходимости — `.platform-tools.yaml`, см. [Инструменты и `platform-ci`](#инструменты-и-platform-ci)).
 
