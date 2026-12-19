@@ -492,11 +492,13 @@ func TestFixtureService(t *testing.T) {
 func TestFixtureToolsDownloaded(t *testing.T) {
 	parallel(t)
 	dir := makeCopy(t, "go-library")
-	o, err := task(t, dir, "test", "lint")
+	// Свой каталог инструментов: тест проверяет именно скачивание, а не общий кеш прогона.
+	tools := filepath.Join(dir, ".bin", "tools")
+	o, err := run(t, dir, []string{"PLATFORM_CI_TOOLS_DIR=" + tools}, "task", "-d", dir, "test", "lint")
 	expect(t, true, o, err)
 
-	gotestsum := filepath.Join(dir, ".bin", "tools", "gotestsum", "v1.13.0", "gotestsum")
-	lint := filepath.Join(dir, ".bin", "tools", "golangci-lint", "v2.16.0", "golangci-lint")
+	gotestsum := filepath.Join(tools, "gotestsum", "v1.13.0", "gotestsum")
+	lint := filepath.Join(tools, "golangci-lint", "v2.16.0", "golangci-lint")
 	for _, p := range []string{gotestsum, lint} {
 		if !fileExists(p) {
 			t.Fatalf("нет %s:\n%s", p, tail(o, 20))

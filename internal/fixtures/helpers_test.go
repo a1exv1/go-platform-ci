@@ -23,6 +23,13 @@ func repoRoot(t *testing.T) string {
 	return r
 }
 
+// toolsDir — <корень ci>/.bin/tools (в .gitignore): общий для процесса и для повторных локальных
+// запусков, поэтому тёплый прогон не скачивает инструменты заново.
+func toolsDir(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(repoRoot(t), ".bin", "tools")
+}
+
 // parallelEnv — окружение команд теста верхнего уровня, запущенного через parallel (ключ — имя теста).
 var parallelEnv sync.Map
 
@@ -43,7 +50,9 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) (s
 	cmd.Dir = dir
 	// Окружение CI раннера сбрасывается: задачи фикстур ведут себя как локальный запуск (cienv: local),
 	// иначе на GitHub меняются версия и репозиторий образа и база proto-breaking.
-	base := []string{"GOTOOLCHAIN=local", "GITHUB_ACTIONS=", "GITLAB_CI="}
+	// Инструменты platform-ci tool — в одном каталоге на все копии фикстур (скачиваются один раз,
+	// установка атомарна и безопасна при параллельных тестах); env теста может его заменить.
+	base := []string{"GOTOOLCHAIN=local", "GITHUB_ACTIONS=", "GITLAB_CI=", "PLATFORM_CI_TOOLS_DIR=" + toolsDir(t)}
 	top, _, _ := strings.Cut(t.Name(), "/")
 	if v, ok := parallelEnv.Load(top); ok {
 		base = append(base, v.([]string)...)
@@ -81,7 +90,7 @@ func gitCommit(t *testing.T, dir, msg string) {
 }
 
 // makeCopy — копия фикстуры tests/<name> во временном git-репозитории; include переписан
-// на абсолютный путь taskfiles/ рабочей копии. .bin не копируется, кроме golangci-lint (экономия загрузки).
+// на абсолютный путь taskfiles/ рабочей копии. .bin не копируется: инструменты берутся из общего каталога toolsDir.
 func makeCopy(t *testing.T, name string) string {
 	t.Helper()
 	root := repoRoot(t)
@@ -107,17 +116,6 @@ func makeCopy(t *testing.T, name string) string {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	// Копия golangci-lint — только экономия загрузки: параллельный тест может ставить его в фикстуру
-	// прямо сейчас. Недописанную копию lint-install заменит (проверка версии), не скопированную — поставит.
-	if lint := filepath.Join(src, ".bin", "golangci-lint"); fileExists(lint) {
-		if err := os.MkdirAll(filepath.Join(dst, ".bin"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := copyFile(lint, filepath.Join(dst, ".bin", "golangci-lint")); err != nil {
-			t.Logf("golangci-lint не скопирован (поставит lint-install): %v", err)
-			_ = os.Remove(filepath.Join(dst, ".bin", "golangci-lint"))
-		}
 	}
 	tf, err := os.ReadFile(filepath.Join(src, "Taskfile.yml"))
 	if err != nil {

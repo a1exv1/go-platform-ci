@@ -204,11 +204,14 @@ tasks:
     deps: [ci-install]
     cmds:
       - .bin/platform-ci tool run govulncheck -- ./...
-      # В tools/ пути дополнения и каталога инструментов — абсолютные, от корня модуля.
+      # В tools/ пути дополнения и каталога инструментов — абсолютные, от корня модуля
+      # (относительный PLATFORM_CI_TOOLS_DIR после cd указал бы на другой каталог).
       - |
         if [ -f tools/go.mod ]; then
           root=$PWD
-          cd tools && "$root/.bin/platform-ci" tool run --overlay "$root/.platform-tools.yaml" --dir "${PLATFORM_CI_TOOLS_DIR:-$root/.bin/tools}" govulncheck -- ./...
+          dir=${PLATFORM_CI_TOOLS_DIR:-.bin/tools}
+          case $dir in /*) ;; *) dir=$root/$dir ;; esac
+          cd tools && "$root/.bin/platform-ci" tool run --overlay "$root/.platform-tools.yaml" --dir "$dir" govulncheck -- ./...
         fi
 
   tidy:
