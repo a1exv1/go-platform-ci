@@ -61,9 +61,10 @@ spec:
       description: Стадия публикации образа (после всех проверок)
       default: deploy
 ---
-# Проверки библиотеки — компонентом go-library того же проекта и той же ссылки.
+# Проверки библиотеки — компонентом go-library того же проекта и той же ссылки. Сервер — тот, где
+# идёт пайплайн (CI_SERVER_FQDN); на своём экземпляре GitLab зеркало лежит по тому же пути.
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-library@$[[ component.reference ]]
+  - component: $CI_SERVER_FQDN/a1exv1/go-platform-ci/go-library@$[[ component.reference ]]
     inputs:
       go-versions: $[[ inputs.go-versions ]]
       go-version: $[[ inputs.go-version ]]
@@ -85,10 +86,13 @@ include:
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
     PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
+  # Кеш только читается; пишет его одна задача — lint в go-library (policy: pull-push): так
+  # задачи пайплайна не перезаписывают кеш друг за другом, а в нём есть и кеш golangci-lint.
   cache:
     key:
       files: ["**/go.sum"]
     paths: [.go/]
+    policy: pull
   before_script:
     - uname -m
     - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"

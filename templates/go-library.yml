@@ -52,10 +52,13 @@ spec:
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
     PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
+  # Кеш только читается; пишет его одна задача — lint в go-library (policy: pull-push): так
+  # задачи пайплайна не перезаписывают кеш друг за другом, а в нём есть и кеш golangci-lint.
   cache:
     key:
       files: ["**/go.sum"]
     paths: [.go/]
+    policy: pull
   before_script:
     - uname -m
     - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
@@ -99,9 +102,12 @@ $[[ inputs.artifact-prefix ]]version-check:
     - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" version-check WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA"
 
 # Отчёты: .ci-out/lint.sarif и lint.codeclimate.json, пути от корня репозитория;
-# Code Climate — вкладка Reports в MR (Free).
+# Code Climate — вкладка Reports в MR (Free). Единственная задача, которая пишет кеш .go/
+# (модули, сборка и кеш golangci-lint); остальные его только читают (.platform-ci-go).
 $[[ inputs.artifact-prefix ]]lint:
   extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  cache:
+    policy: pull-push
   script:
     - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" lint-install
     - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" lint
