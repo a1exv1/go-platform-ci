@@ -4,7 +4,7 @@
 
 Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub и компоненты GitLab только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, а проекты на GitLab подключают компоненты из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` ([подключение](#подключение-на-gitlab)).
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.4.1`) или, на GitLab, ссылка компонента (`component: …@v0.4.1`), include Taskfile (`?ref=v0.4.1`) и пресет Renovate (`#v0.4.1`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.4.2`) или, на GitLab, ссылка компонента (`component: …@v0.4.2`), include Taskfile (`?ref=v0.4.2`) и пресет Renovate (`#v0.4.2`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
 Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
@@ -44,7 +44,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.4.1
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.4.2
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -69,7 +69,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.1
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.2
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -88,7 +88,7 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.1
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.2
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
@@ -149,7 +149,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.4.1"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.4.2"]
 }
 ```
 
@@ -196,7 +196,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.4.1
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.4.2
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -220,7 +220,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.1
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.2
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -236,10 +236,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.1
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.2
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.4.1
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.4.2
     flatten: true
 
 tasks: {}
@@ -261,7 +261,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.4.1
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.4.2
     permissions:
       contents: read
 ```
@@ -276,7 +276,7 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.4.1"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.4.2"]
   }
   ```
 
@@ -302,14 +302,14 @@ workflow:
     - when: always
 
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.4.1
+  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.4.2
 ```
 
 Сервис — вместо `go-library` (проверки библиотеки он уже включает):
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.4.1
+  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.4.2
     inputs:
       main-package: ./cmd/app
 ```
@@ -318,8 +318,8 @@ include:
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.4.1
-  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.4.1
+  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.4.2
+  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.4.2
 ```
 
 Правила подключения:
@@ -338,7 +338,8 @@ include:
 - Раннер `linux/amd64`. Task ставится из архива релиза с проверкой sha256 для `linux_amd64`; на другой архитектуре задача падает на проверке хеша (строка `uname -m` в журнале называет архитектуру).
 - **Privileged-раннер** нужен двум задачам: `ko-image` (сборка без публикации грузит образ в Docker) и `integration` (testcontainers). Обе подключают сервис `docker:dind` (образ закреплён, TLS выключен) и требуют раннер с доступом к сервису по сети. Остальным задачам, в том числе публикации образа, Docker не нужен.
 - Исходящий доступ: `github.com` (удалённый Taskfile по `?ref=`, архив Task, `go install` CLI), `proxy.golang.org`, `sum.golang.org`.
-- Кеш модулей и сборки — `.go/` в каталоге проекта (ключ — все `go.sum` репозитория; пишет его только задача `lint`, остальные читают); каталог добавляется в `.gitignore` вместе с `.ci-out/` (см. [`.gitignore`](#gitignore)).
+- Кеш модулей и сборки — `.go/` в каталоге проекта, у каждой задачи свой: ключ — имя задачи (`$CI_JOB_NAME_SLUG`, у матрицы `test` — с версией Go) и хеш всех `go.sum` репозитория, общего запасного ключа между задачами нет. Пишет кеш (`pull-push`) только пайплайн ветки по умолчанию, в MR, других ветках и тегах задачи его только читают (`pull`); публикация образа (`image-publish`) и выпуск (`release`) кеш не используют. Каталог добавляется в `.gitignore` вместе с `.ci-out/` (см. [`.gitignore`](#gitignore)).
+- Оставьте включённой настройку проекта **Use separate caches for protected branches** (Settings → CI/CD → General pipelines, включена по умолчанию): кеш защищённых веток (`main`) отделён от кеша незащищённых, и пайплайн незащищённой ветки не подложит свой кеш в `main`.
 - Защитите `main` и теги `v*` (Allowed to create — Maintainers): задача `release` создаёт тег токеном задачи с правами запустившего её пользователя.
 - Не заводите переменную CI `GITLAB_TOKEN` в проекте (и в группе): `platform-ci` берёт токен GitLab в порядке `GITLAB_TOKEN`, затем `CI_JOB_TOKEN`, поэтому с такой переменной задача `release` создаёт тег и релиз от имени владельца этого токена, а не запустившего её пользователя. Токену своего `renovate-runner` дайте другое имя.
 - Упавшая проверка с `allow_failure: true` выпуск не блокирует: `release` стоит в `.post` без `needs` и пропускается только при упавшей или отменённой обязательной проверке.
@@ -520,7 +521,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `deps-outdated` | какие зависимости можно обновить (`go list -m -u all`) |
 | `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go` — и пишет `.ci-out/integration.env`; код всегда 0 |
 
-| Переменная | Значение в v0.4.1 | Назначение |
+| Переменная | Значение в v0.4.2 | Назначение |
 |---|---|---|
 | `GOTESTSUM_VERSION` | `v1.13.0` | версия gotestsum |
 | `GOVULNCHECK_VERSION` | `v1.11.0` | версия govulncheck |
@@ -568,6 +569,8 @@ testcontainers запускает служебный контейнер ryuk, к
 ## Workflows: входы и выходы
 
 Типы входов GitHub — только `string`, `number`, `boolean`, поэтому матрица Go передаётся строкой JSON. Входы с пометкой «служебный» нужны для проверок самого `ci`; потребителям они не нужны.
+
+Кеш Go (`~/.cache/go-build`, `~/go/pkg/mod`) — у каждой задачи свой: ключ `<задача>-<ОС>-<версия Go>-<хеш всех go.sum>`, запасной ключ — только та же задача без хеша (у матрицы `test` версия Go в ключе своя). Кеш читают все запуски (`actions/cache/restore`), а пишет (`actions/cache/save`) только запуск на ветке репозитория по умолчанию: PR, в том числе из форков, кеш `main` не меняют. `setup-go` вызывается с `cache: false`. У `image-publish` и `release.yml` кеша нет. Кеш golangci-lint задачи `lint` — по тому же правилу.
 
 ### `go-library.yml`
 
