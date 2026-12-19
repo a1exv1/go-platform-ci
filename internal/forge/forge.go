@@ -44,8 +44,15 @@ type Forge interface {
 	CreateRelease(ctx context.Context, tag, sha, notes string, assets []Asset) (url string, err error)
 }
 
-// Asset — вложение выпуска: имя в выпуске и путь к файлу.
-type Asset struct{ Name, Path string }
+// Asset — вложение выпуска.
+type Asset struct {
+	// Name — имя в выпуске.
+	Name string
+	// Path — путь к файлу.
+	Path string
+	// SHA256 — проверенная сумма файла (hex); с ней сверяются байты, фактически отправленные на сервер.
+	SHA256 string
+}
 
 // ErrAssetsUnsupported — вложения выпуска на GitLab не реализованы (решение 20 спецификации v0.5).
 var ErrAssetsUnsupported = errors.New("вложения на GitLab не поддерживаются")

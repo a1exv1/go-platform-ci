@@ -3,6 +3,8 @@ package forge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -57,10 +59,12 @@ func (g *GitHub) CIStatus(ctx context.Context, sha, ref, workflow string) (Statu
 //  1. черновики с тем же tag_name, оставшиеся от прерванного запуска, удаляются (тега у черновика нет);
 //  2. создаётся черновик (draft: true) на коммите sha — тег ещё не создаётся;
 //  3. каждое вложение загружается на upload_url черновика (для GitHub Enterprise адрес загрузки тоже берётся
-//     из ответа, а не из настроек), тем же токеном;
+//     из ответа, а не из настроек), тем же токеном; sha256 отправленных байтов сверяется с Asset.SHA256;
 //  4. PATCH draft: false публикует выпуск: в этот момент создаются тег и защита неизменяемости.
 //
-// Если шаги 3–4 не удались, черновик удаляется (без гарантии успеха) и возвращается ошибка. Повтор безопасен: шаг 1.
+// Если шаг 3 не удался, черновик удаляется (без гарантии успеха) и возвращается ошибка. Повтор безопасен: шаг 1.
+// Сбой шага 4 неоднозначен (таймаут, обрыв, 5xx после записи): выпуск мог быть опубликован. Тогда состояние
+// перечитывается, и удаляется только подтверждённый черновик; иначе — ошибка «проверьте вручную» без удаления.
 func (g *GitHub) CreateRelease(ctx context.Context, tag, sha, notes string, assets []Asset) (string, error) {
 	body := map[string]any{"tag_name": tag, "target_commitish": sha, "name": tag, "body": notes}
 	var resp struct {
@@ -81,16 +85,38 @@ func (g *GitHub) CreateRelease(ctx context.Context, tag, sha, notes string, asse
 	if err := g.do(ctx, http.MethodPost, "/repos/"+g.Repo+"/releases", body, &resp); err != nil {
 		return "", fmt.Errorf("черновик выпуска %s: %w", tag, err)
 	}
-	u, err := g.publishDraft(ctx, resp.ID, resp.UploadURL, assets)
-	if err != nil {
-		// Удаление не зависит от отмены ctx: черновик не должен остаться и после прерванного запуска.
-		path := fmt.Sprintf("/repos/%s/releases/%d", g.Repo, resp.ID)
-		if derr := g.do(context.WithoutCancel(ctx), http.MethodDelete, path, nil, nil); derr != nil {
-			return "", fmt.Errorf("%w; черновик выпуска %d не удалён, удалите вручную: %w", err, resp.ID, derr)
-		}
-		return "", err
+	if err := g.uploadAll(ctx, resp.ID, resp.UploadURL, assets); err != nil {
+		return "", g.dropDraft(ctx, resp.ID, err)
 	}
-	return u, nil
+	path := fmt.Sprintf("/repos/%s/releases/%d", g.Repo, resp.ID)
+	var pub struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if err := g.do(ctx, http.MethodPatch, path, map[string]any{"draft": false}, &pub); err != nil {
+		err = fmt.Errorf("публикация черновика: %w", err)
+		// Опубликованный выпуск неизменяем: удалить его — сжечь версию. Удаляется только подтверждённый черновик.
+		var cur struct {
+			Draft bool `json:"draft"`
+		}
+		if gerr := g.do(context.WithoutCancel(ctx), http.MethodGet, path, nil, &cur); gerr != nil {
+			return "", fmt.Errorf("%w; выпуск %s мог быть опубликован, проверьте вручную (состояние не прочитано: %w)", err, tag, gerr)
+		}
+		if !cur.Draft {
+			return "", fmt.Errorf("%w; выпуск %s мог быть опубликован, проверьте вручную", err, tag)
+		}
+		return "", g.dropDraft(ctx, resp.ID, err)
+	}
+	return pub.HTMLURL, nil
+}
+
+// dropDraft удаляет черновик id после ошибки err и возвращает err (с ошибкой удаления, если она была).
+// Удаление не зависит от отмены ctx: черновик не должен остаться и после прерванного запуска.
+func (g *GitHub) dropDraft(ctx context.Context, id int64, err error) error {
+	path := fmt.Sprintf("/repos/%s/releases/%d", g.Repo, id)
+	if derr := g.do(context.WithoutCancel(ctx), http.MethodDelete, path, nil, nil); derr != nil {
+		return fmt.Errorf("%w; черновик выпуска %d не удалён, удалите вручную: %w", err, id, derr)
+	}
+	return err
 }
 
 // deleteDrafts удаляет черновики с тегом tag. Черновики в списке видны только с правом push; черновик
@@ -116,29 +142,23 @@ func (g *GitHub) deleteDrafts(ctx context.Context, tag string) error {
 	return nil
 }
 
-// publishDraft загружает вложения в черновик id и публикует его; возвращает адрес выпуска.
-func (g *GitHub) publishDraft(ctx context.Context, id int64, uploadURL string, assets []Asset) (string, error) {
+// uploadAll загружает вложения в черновик id.
+func (g *GitHub) uploadAll(ctx context.Context, id int64, uploadURL string, assets []Asset) error {
 	// upload_url — шаблон RFC 6570: https://uploads.github.com/repos/o/r/releases/1/assets{?name,label}.
 	base, _, _ := strings.Cut(uploadURL, "{")
 	if base == "" {
-		return "", fmt.Errorf("в ответе на создание черновика %d нет upload_url", id)
+		return fmt.Errorf("в ответе на создание черновика %d нет upload_url", id)
 	}
 	for _, a := range assets {
 		if err := g.upload(ctx, base, a); err != nil {
-			return "", fmt.Errorf("вложение %s: %w", a.Name, err)
+			return fmt.Errorf("вложение %s: %w", a.Name, err)
 		}
 	}
-	var resp struct {
-		HTMLURL string `json:"html_url"`
-	}
-	path := fmt.Sprintf("/repos/%s/releases/%d", g.Repo, id)
-	if err := g.do(ctx, http.MethodPatch, path, map[string]any{"draft": false}, &resp); err != nil {
-		return "", fmt.Errorf("публикация черновика: %w", err)
-	}
-	return resp.HTMLURL, nil
+	return nil
 }
 
-// upload загружает файл a.Path вложением a.Name. Ответ 422 — вложение с таким именем уже есть, это ошибка.
+// upload загружает файл a.Path вложением a.Name и сверяет sha256 отправленных байтов с a.SHA256: файл
+// мог измениться после проверки. Ответ 422 — вложение с таким именем уже есть, это ошибка.
 func (g *GitHub) upload(ctx context.Context, base string, a Asset) error {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -154,9 +174,22 @@ func (g *GitHub) upload(ctx context.Context, base string, a Asset) error {
 	if err != nil {
 		return fmt.Errorf("файл вложения: %w", err)
 	}
+	h := sha256.New()
+	// Пустое тело — http.NoBody: иначе нулевая длина считается неизвестной и запрос уходит chunked,
+	// а API загрузки требует Content-Length.
+	var body io.Reader = http.NoBody
+	if st.Size() > 0 {
+		body = io.TeeReader(f, h)
+	}
 	client := *g.Client
 	client.Timeout = UploadTimeout
-	return g.send(ctx, &client, http.MethodPost, u.String(), u.Path+"?"+u.RawQuery, "application/octet-stream", f, st.Size(), nil)
+	if err := g.send(ctx, &client, http.MethodPost, u.String(), u.Path+"?"+u.RawQuery, "application/octet-stream", body, st.Size(), nil); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != a.SHA256 {
+		return fmt.Errorf("sha256 отправленного файла %s, ожидался %s: файл изменился после проверки", got, a.SHA256)
+	}
+	return nil
 }
 
 // do выполняет запрос к API и разбирает JSON-ответ.

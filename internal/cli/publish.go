@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -54,8 +55,13 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 		return 2
 	}
 	// Набор вложений сверяется до любых проверок на сервере, чтобы не опубликовать несогласованный набор.
-	var assets []releaseAsset
+	var assets []forge.Asset
 	if *assetsDir != "" {
+		// На GitLab вложения не реализованы: ошибка на этапе аргументов, в том числе в dry-run.
+		if kind := cmp.Or(*fo.kind, ci.Host); kind == "gitlab" {
+			fail(env, cmd, "--assets-dir: %v", forge.ErrAssetsUnsupported)
+			return 2
+		}
 		var err error
 		if assets, err = readAssets(*assetsDir); err != nil {
 			fail(env, cmd, "вложения %s: %v", *assetsDir, err)
@@ -126,11 +132,7 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 		fail(env, cmd, "%v", err)
 		return 2
 	}
-	var forgeAssets []forge.Asset
-	for _, a := range assets {
-		forgeAssets = append(forgeAssets, a.Asset)
-	}
-	url, err := f.CreateRelease(ctx, *version, *sha, notes, forgeAssets)
+	url, err := f.CreateRelease(ctx, *version, *sha, notes, assets)
 	if err != nil {
 		fail(env, cmd, "не удалось создать релиз %s: %v", *version, err)
 		return 1
@@ -175,20 +177,14 @@ const checksumsFile = "checksums.txt"
 // checksumLine — строка sha256sum: «<sha256>  <имя>» (текстовый режим) или «<sha256> *<имя>» (двоичный).
 var checksumLine = regexp.MustCompile(`^([0-9a-f]{64}) [ *](\S.*)$`)
 
-// releaseAsset — вложение выпуска и его sha256.
-type releaseAsset struct {
-	forge.Asset
-	SHA256 string
-}
-
 // readAssets читает каталог вложений: все обычные файлы — вложения, подкаталоги и прочее — ошибка.
 // checksums.txt обязателен, покрывает ровно остальные файлы, и каждая сумма сходится. Вложения — по имени.
-func readAssets(dir string) ([]releaseAsset, error) {
+func readAssets(dir string) ([]forge.Asset, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("каталог: %w", err)
 	}
-	var assets []releaseAsset
+	var assets []forge.Asset
 	var errs []error
 	for _, e := range entries {
 		switch {
@@ -204,7 +200,7 @@ func readAssets(dir string) ([]releaseAsset, error) {
 		if err != nil {
 			return nil, err
 		}
-		assets = append(assets, releaseAsset{Asset: forge.Asset{Name: e.Name(), Path: p}, SHA256: sum})
+		assets = append(assets, forge.Asset{Name: e.Name(), Path: p, SHA256: sum})
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
@@ -215,6 +211,10 @@ func readAssets(dir string) ([]releaseAsset, error) {
 	}
 	if len(assets) < 2 {
 		return nil, fmt.Errorf("нет вложений кроме %s", checksumsFile)
+	}
+	if _, ok := sums[checksumsFile]; ok {
+		errs = append(errs, fmt.Errorf("%s содержит строку для самого себя: сумма файла сумм в нём не записывается", checksumsFile))
+		delete(sums, checksumsFile)
 	}
 	for _, a := range assets {
 		if a.Name == checksumsFile {
@@ -278,7 +278,7 @@ func fileSHA256(path string) (string, error) {
 }
 
 // assetList — список вложений Markdown: имя и sha256.
-func assetList(assets []releaseAsset) string {
+func assetList(assets []forge.Asset) string {
 	var b strings.Builder
 	for _, a := range assets {
 		fmt.Fprintf(&b, "- `%s` sha256 `%s`\n", a.Name, a.SHA256)

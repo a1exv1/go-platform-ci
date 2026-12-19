@@ -282,6 +282,7 @@ func TestPublishAssetsDir(t *testing.T) {
 		{"не формат sha256sum", files, good + "zzz tool\n", false, "не в формате sha256sum"},
 		{"подкаталог", files, good, true, "подкаталог"},
 		{"только суммы", map[string]string{"checksums.txt": ""}, "", false, "кроме checksums.txt"},
+		{"суммы для самого себя", files, good + sha256hex("x") + "  checksums.txt\n", false, "строку для самого себя"},
 	}
 	for _, c := range bad {
 		t.Run(c.name, func(t *testing.T) {
@@ -303,6 +304,30 @@ func TestPublishAssetsDir(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("GitLab", func(t *testing.T) {
+		gl := map[string]string{"GITLAB_CI": "true", "CI_PROJECT_PATH": "o/r", "CI_COMMIT_SHA": "abc"}
+		for _, c := range []struct {
+			env   map[string]string
+			extra []string
+		}{
+			{gl, nil},
+			{gl, []string{"--dry-run"}},
+			{ghMain, []string{"--forge", "gitlab"}},
+			{ghMain, []string{"--forge", "gitlab", "--dry-run"}},
+		} {
+			d := releaseDir(t)
+			g := &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}}
+			stubGit(t, g)
+			f := &fakeForge{}
+			stubForge(t, f)
+			dir := assetsDir(t, files, good)
+			code, stdout, stderr := run(t, c.env, publishArgs(d, append([]string{"--assets-dir", dir}, c.extra...)...)...)
+			if code != 2 || len(f.created) != 0 || len(g.calls) != 0 || !strings.Contains(stdout+stderr, "вложения на GitLab не поддерживаются") {
+				t.Fatalf("%v: код %d, создано %q, git %q, stderr %q", c.extra, code, f.created, g.calls, stderr)
+			}
+		}
+	})
 
 	t.Run("dry-run", func(t *testing.T) {
 		d := releaseDir(t)
@@ -333,9 +358,9 @@ func TestPublishAssetsDir(t *testing.T) {
 			t.Fatalf("код %d, stderr %q", code, stderr)
 		}
 		want := []forge.Asset{
-			{Name: "checksums.txt", Path: filepath.Join(dir, "checksums.txt")},
-			{Name: "tool_darwin_arm64", Path: filepath.Join(dir, "tool_darwin_arm64")},
-			{Name: "tool_linux_amd64", Path: filepath.Join(dir, "tool_linux_amd64")},
+			{Name: "checksums.txt", Path: filepath.Join(dir, "checksums.txt"), SHA256: sha256hex(good)},
+			{Name: "tool_darwin_arm64", Path: filepath.Join(dir, "tool_darwin_arm64"), SHA256: sha256hex("darwin")},
+			{Name: "tool_linux_amd64", Path: filepath.Join(dir, "tool_linux_amd64"), SHA256: sha256hex("linux")},
 		}
 		if !slices.Equal(f.assets[0], want) {
 			t.Fatalf("вложения %v", f.assets[0])
