@@ -32,3 +32,36 @@ jobs:
       dispatch-workflow: ci.yml
       second-ci-url: https://gitlab.com/a1exv1/go-platform-ci
       skip-second-ci: ${{ inputs.skip-second-ci }}
+
+  # Тег выпуска — в зеркало на gitlab.com и сверка SHA на обоих хостингах. Неудача не откатывает тег
+  # на GitHub: повтор вручную — task mirror-push REF=refs/tags/vX.Y.Z (README, «Выпуск ci с зеркалом»).
+  mirror:
+    name: mirror
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: mirror
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # renovate: datasource=golang-version depName=golang
+          cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      - name: task mirror-push
+        env:
+          GITLAB_MIRROR_SSH_KEY: ${{ secrets.GITLAB_MIRROR_SSH_KEY }}
+        run: task mirror-push REF="refs/tags/$VERSION"
+      - name: task mirror-verify
+        run: task mirror-verify TAG="$VERSION"
