@@ -326,7 +326,8 @@ testcontainers запускает служебный контейнер ryuk, к
 | `lint.codeclimate.json` | `lint` | Code Climate JSON (GitLab Code Quality), пути от корня репозитория | то же |
 | `image.env` | `image` | `KEY=value` | сборка или публикация не удалась |
 | `summary/image.md` | `image` | Markdown | то же |
-| `summary/proto-breaking.md` | `proto-breaking` | Markdown: пропуск и причина | проверка выполнялась (пишется только при пропуске) |
+| `summary/proto-breaking.md` | `registry-login` | вход во встроенный реестр GitLab через `ko login`: `CI_REGISTRY`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`; пароль только через stdin, из вывода вычищается |
+| `proto-breaking` | Markdown: пропуск и причина | проверка выполнялась (пишется только при пропуске) |
 | `platform-upgrade.env` | `platform-upgrade` | `KEY=value` | нет `.platform.yaml` или ошибка `git ls-remote` |
 | `summary/platform-upgrade.md` | `platform-upgrade` | Markdown | то же |
 | `summary/release.md` | `release-publish` | Markdown: версия, SHA, адрес релиза | выпуск не состоялся; при `DRY_RUN=true` — что было бы создано |

@@ -31,6 +31,7 @@ func commands() []Command {
 		{Name: "lint-config", Summary: "собрать .golangci.yml из встроенного эталона и .golangci.local.yml", Run: runLintConfig},
 		{Name: "platform-upgrade", Summary: "версия шаблона в .platform.yaml против последней", Run: runPlatformUpgrade},
 		{Name: "proto-breaking", Summary: "buf breaking против целевой ветки PR/MR или локальной ветки", Run: runProtoBreaking},
+		{Name: "registry-login", Summary: "войти во встроенный реестр через ko login (пароль только через stdin)", Run: runRegistryLogin},
 		{Name: "release-check", Summary: "проверка перед выпуском: CHANGELOG, теги, модуль в proxy.golang.org", Run: runReleaseCheck},
 		{Name: "release-publish", Summary: "создать тег и релиз после повторной проверки (--dry-run — без изменений)", Run: runReleasePublish},
 		{Name: "release-notes", Summary: "текст раздела версии из CHANGELOG", Run: runReleaseNotes},
