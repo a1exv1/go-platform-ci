@@ -9,6 +9,8 @@ env:
   GOTOOLCHAIN: local
 
 vars:
+  # Адреса репозитория ci (GitHub и зеркало GitLab) — единственное место значения по умолчанию.
+  CI_REPOS: "https://github.com/a1exv1/go-platform-ci,https://gitlab.com/a1exv1/go-platform-ci"
   GOTESTSUM_VERSION: "v1.13.0" # renovate: datasource=go depName=gotest.tools/gotestsum
   GOVULNCHECK_VERSION: "v1.11.0" # renovate: datasource=go depName=golang.org/x/vuln
   GOLANGCI_LINT_VERSION: "v2.16.0" # renovate: datasource=github-releases depName=golangci/golangci-lint
@@ -71,12 +73,12 @@ tasks:
   version-check:
     desc: >-
       Версия вызванного адаптера CI = ?ref= в include общих Taskfile.
-      Переменные: WORKFLOW_REF, WORKFLOW_SHA (обязательны), ALLOWED_REPOS (адреса репозитория ci через запятую)
+      Переменные: WORKFLOW_REF, WORKFLOW_SHA (обязательны), ALLOWED_REPOS (адреса репозитория ci через запятую; по умолчанию CI_REPOS)
     deps: [ci-install]
     requires:
       vars: [WORKFLOW_REF, WORKFLOW_SHA]
     vars:
-      ALLOWED_REPOS: '{{default "" .ALLOWED_REPOS}}'
+      ALLOWED_REPOS: '{{default .CI_REPOS .ALLOWED_REPOS}}'
     cmds:
       - >-
         .bin/platform-ci version-check --workflow-ref {{shellQuote .WORKFLOW_REF}} --workflow-sha {{shellQuote .WORKFLOW_SHA}}

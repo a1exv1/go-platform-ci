@@ -9,7 +9,8 @@ import (
 
 // Options — входные данные сверки.
 type Options struct {
-	// WorkflowRef — <репозиторий>/<путь файла адаптера>@<ref>, как job.workflow_ref на GitHub.
+	// WorkflowRef — <репозиторий>/<путь файла адаптера>@<ref>. ref: refs/tags/vX.Y.Z, refs/heads/<ветка>
+	// (job.workflow_ref на GitHub) или литерал из include компонента GitLab: голый тег vX.Y.Z, SHA, имя ветки.
 	WorkflowRef string
 	// WorkflowSHA — коммит вызванного адаптера.
 	WorkflowSHA string
@@ -23,7 +24,11 @@ type Options struct {
 	LsRemote func(ctx context.Context, url string, refs ...string) (string, error)
 }
 
-var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var (
+	shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	// semverTagRe — голый тег vX.Y.Z (компонент GitLab передаёт ref без refs/tags/).
+	semverTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+)
 
 // Check сверяет версии. Коды: 0 — совпадают или проверка пропущена; 1 — расхождение;
 // 2 — include не найден, без ref или не разбирается.
@@ -77,7 +82,11 @@ func Check(ctx context.Context, o Options) (string, int) {
 	}
 
 	_, wfAt, _ := strings.Cut(o.WorkflowRef, "@")
-	if tag, ok := strings.CutPrefix(wfAt, "refs/tags/"); ok {
+	tag, ok := strings.CutPrefix(wfAt, "refs/tags/")
+	if !ok && semverTagRe.MatchString(wfAt) {
+		tag, ok = wfAt, true
+	}
+	if ok {
 		if tag == first.Ref {
 			return fmt.Sprintf("версии совпадают (%s)", tag), 0
 		}

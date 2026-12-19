@@ -217,3 +217,85 @@ func TestCheckYAMLForms(t *testing.T) {
 		})
 	}
 }
+
+const (
+	glWf    = "gitlab.com/a1exv1/go-platform-ci/go-library"
+	mirror  = "https://gitlab.com/a1exv1/go-platform-ci"
+	gh040   = "4444444444444444444444444444444444444444"
+	taskTag = "version: \"3\"\nincludes:\n  go: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.0\n"
+)
+
+func bothHosts() []string { return []string{repoURL, mirror} }
+
+func TestCheckComponentRef(t *testing.T) {
+	tests := []struct {
+		name     string
+		ref, sha string
+		code     int
+		frag     string
+		lsCalls  int
+	}{
+		{"голый тег = ref", glWf + "@v0.4.0", gh040, 0, "версии совпадают", 0},
+		{"голый тег ≠ ref", glWf + "@v0.3.0", gh040, 1, "v0.3.0", 0},
+		{"SHA = SHA ref", glWf + "@" + tagPeeled, tagPeeled, 0, "версии совпадают", 1},
+		{"ветка: SHA расходится", glWf + "@main", mainSHA, 1, "расходятся", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls []string
+			tf := taskTag
+			if strings.HasPrefix(tt.name, "SHA") || strings.HasPrefix(tt.name, "ветка") {
+				tf = strings.ReplaceAll(taskTag, "v0.4.0", "v0.1.0")
+			}
+			msg, code := Check(context.Background(), Options{
+				WorkflowRef: tt.ref, WorkflowSHA: tt.sha, AllowedRepos: bothHosts(),
+				CallerRepoURL: "https://gitlab.com/o/lib", Taskfile: []byte(tf), LsRemote: lsRemote(&calls),
+			})
+			if code != tt.code || !strings.Contains(msg, tt.frag) || len(calls) != tt.lsCalls {
+				t.Fatalf("код %d (want %d), сообщение %q (want %q), ls-remote %v", code, tt.code, msg, tt.frag, calls)
+			}
+			if len(calls) > 0 && calls[0] != "https://github.com/a1exv1/go-platform-ci.git" {
+				t.Fatalf("ls-remote по %q, ожидался адрес github", calls[0])
+			}
+		})
+	}
+	t.Run("ветка main = SHA ветки в ref=main", func(t *testing.T) {
+		var calls []string
+		tf := strings.ReplaceAll(taskTag, "v0.4.0", "main")
+		msg, code := Check(context.Background(), Options{
+			WorkflowRef: glWf + "@main", WorkflowSHA: mainSHA, AllowedRepos: bothHosts(),
+			CallerRepoURL: "https://gitlab.com/o/lib", Taskfile: []byte(tf), LsRemote: lsRemote(&calls),
+		})
+		if code != 0 || !strings.Contains(msg, "версии совпадают") {
+			t.Fatalf("код %d, сообщение %q", code, msg)
+		}
+	})
+}
+
+func TestCheckAllowedBothHosts(t *testing.T) {
+	run := func(tf string) (string, int) {
+		var calls []string
+		return Check(context.Background(), Options{
+			WorkflowRef: glWf + "@v0.4.0", WorkflowSHA: gh040, AllowedRepos: bothHosts(),
+			CallerRepoURL: "https://gitlab.com/o/lib", Taskfile: []byte(tf), LsRemote: lsRemote(&calls),
+		})
+	}
+	if msg, code := run(taskTag); code != 0 {
+		t.Fatalf("github-include из GitLab: код %d, %q", code, msg)
+	}
+	other := strings.ReplaceAll(taskTag, "github.com/a1exv1", "git.example.com/x")
+	if msg, code := run(other); code != 1 || !strings.Contains(msg, "git.example.com/x/go-platform-ci") {
+		t.Fatalf("чужой хост: код %d, %q", code, msg)
+	}
+}
+
+func TestCheckLocalIncludeInMirror(t *testing.T) {
+	var calls []string
+	msg, code := Check(context.Background(), Options{
+		WorkflowRef: glWf + "@v0.4.0", WorkflowSHA: gh040, AllowedRepos: bothHosts(), CallerRepoURL: mirror,
+		Taskfile: []byte("version: \"3\"\nincludes:\n  go:\n    taskfile: ../../taskfiles/go.yml\n"), LsRemote: lsRemote(&calls),
+	})
+	if code != 0 || !strings.Contains(msg, "локальный include") {
+		t.Fatalf("код %d, %q", code, msg)
+	}
+}

@@ -92,8 +92,7 @@ jobs:
         env:
           WORKFLOW_REF: ${{ job.workflow_ref }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
-          ALLOWED_REPOS: ${{ github.server_url }}/${{ job.workflow_repository }}
-        run: task --trusted-hosts "$TRUSTED_HOSTS" version-check WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA" ALLOWED_REPOS="$ALLOWED_REPOS"
+        run: task --trusted-hosts "$TRUSTED_HOSTS" version-check WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA"
 
   lint:
     name: lint
