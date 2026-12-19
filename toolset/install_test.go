@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -703,6 +704,26 @@ func TestConcurrentReinstall(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(bin); string(b) != newPayload {
 		t.Fatalf("не переустановлен: %q", b)
+	}
+}
+
+func TestLockUnsupported(t *testing.T) {
+	for _, errno := range []syscall.Errno{syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOLCK} {
+		t.Run(errno.Error(), func(t *testing.T) {
+			old := flock
+			flock = func(int, int) error { return errno }
+			t.Cleanup(func() { flock = old })
+			f := newFakeRelease(t)
+			dir := t.TempDir()
+			_, err := f.installer(dir).Install(context.Background(), okTool(t, f))
+			want := "файловая система каталога инструментов " + dir + " не поддерживает блокировки; задайте PLATFORM_CI_TOOLS_DIR на локальном диске"
+			if err == nil || !strings.Contains(err.Error(), want) || !errors.Is(err, errno) {
+				t.Fatalf("ожидалась ошибка «%s», получено %v", want, err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "gotestsum", "v1.13.0")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("каталог версии создан: %v", err)
+			}
+		})
 	}
 }
 

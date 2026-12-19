@@ -181,8 +181,8 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 		return "", fmt.Errorf("запись %s: %w", verifiedFile, err)
 	}
 
-	// 4. Атомарная замена. Права 0755: .bin/tools могут делить разные uid
-	// (контейнер, общий кеш раннера), а MkdirTemp создаёт 0700.
+	// 4. Атомарная замена. Каталог инструментов принадлежит одному пользователю;
+	// 0755 вместо 0700 от MkdirTemp — как у обычного каталога с бинарниками.
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // каталог с исполняемым бинарником
 		return "", fmt.Errorf("права каталога: %w", err)
 	}
@@ -203,7 +203,7 @@ func (i *Installer) place(tmp, target string, t Tool, r Resolved) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return fmt.Errorf("каталог инструмента: %w", err)
 	}
-	unlock, err := lock(filepath.Join(filepath.Dir(target), ".lock"))
+	unlock, err := lock(filepath.Join(filepath.Dir(target), ".lock"), i.Dir)
 	if err != nil {
 		return err
 	}
@@ -227,20 +227,29 @@ func (i *Installer) place(tmp, target string, t Tool, r Resolved) error {
 	return nil
 }
 
+// flock — системный вызов блокировки; подменяется в тестах.
+var flock = syscall.Flock
+
 // lock берёт исключительную блокировку flock на файл path (все поддерживаемые
-// платформы — Unix). Блокировка снимается и при завершении процесса.
-func lock(path string) (func(), error) {
+// платформы — Unix). Блокировка снимается и при завершении процесса. Если
+// файловая система dir блокировок не умеет (часть сетевых ФС), это ошибка
+// с подсказкой: без блокировки замена устаревшей версии небезопасна.
+func lock(path, dir string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644) //nolint:gosec // файл блокировки рядом с каталогами версий
 	if err != nil {
 		return nil, fmt.Errorf("блокировка: %w", err)
 	}
 	fd := int(f.Fd()) //nolint:gosec // дескриптор файла помещается в int
-	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+	if err := flock(fd, syscall.LOCK_EX); err != nil {
 		_ = f.Close()
+		if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOLCK) {
+			return nil, fmt.Errorf("файловая система каталога инструментов %s не поддерживает блокировки; "+
+				"задайте PLATFORM_CI_TOOLS_DIR на локальном диске: %w", dir, err)
+		}
 		return nil, fmt.Errorf("блокировка %s: %w", path, err)
 	}
 	return func() {
-		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = flock(fd, syscall.LOCK_UN)
 		_ = f.Close()
 	}, nil
 }
