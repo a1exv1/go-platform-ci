@@ -8,20 +8,23 @@
 
 ### Изменено
 
-- Кеш Go — на задачу в обоих адаптерах: ключ `<задача>-<ОС>-<версия Go>-<хеш go.sum>` (на GitLab — `cache:key:prefix: $CI_JOB_NAME_SLUG` и `files: ["**/go.sum"]`), запасной ключ — только той же задачи. Прежний общий кеш, который писала только задача `lint`, отменён.
+- Кеш Go — на задачу в обоих адаптерах, общего кеша между задачами нет. Прежний общий кеш, который писала только задача `lint`, отменён.
+  - GitHub: ключ `<задача>-<ОС>-<версия Go>-<хеш go.sum>`, запасной ключ — только той же задачи (`restore-keys`).
+  - GitLab: ключ — только имя задачи (`cache:key: $CI_JOB_NAME_SLUG`, у матрицы `test` — с версией Go), без `go.sum`: запасных ключей по префиксу у GitLab нет, и MR с новым `go.sum` (Renovate) всегда был бы холодным. Старые версии модулей копятся в кеше; сброс — кнопка Clear runner caches (Build → Pipelines).
 - Кеш пишется только на ветке по умолчанию; в PR и MR — только чтение. GitHub: `setup-go` с `cache: false`, чтение — `actions/cache/restore`, запись — `actions/cache/save` с условием на ветку по умолчанию (так же — кеш golangci-lint задачи `lint`). GitLab: `cache:policy: $PLATFORM_CI_CACHE_POLICY` — `pull` по умолчанию, `pull-push` правилом задачи на `$CI_DEFAULT_BRANCH`.
-- Публикация образа (`image-publish`) и выпуск (`release.yml`, компонент `release`) кеш не читают и не пишут.
+- Задача с токеном на запись (выпуск, публикация, открытие PR/MR) кеш не читает и не пишет: `image-publish`, `release.yml`, компонент `release`. `platform-upgrade` — тоже без кеша на обоих хостингах (на GitLab прежде читал общий кеш).
+- Сборка образа без публикации (`image`, `ko-image`) идёт без готового кеша: на ветке по умолчанию вместо неё работает `image-publish`, который кеш не пишет.
 - Первый запуск после обновления — с холодным кешем (новые ключи).
 
 ### Что сделать руками
 
 - Проекты на GitLab: оставить включённой настройку **Use separate caches for protected branches** (Settings → CI/CD → General pipelines).
-- Проекты на GitLab, которые переопределяют `rules` задач компонентов: добавить правило `if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH` с `variables: {PLATFORM_CI_CACHE_POLICY: pull-push}`, иначе кеш задачи не запишется.
+- Проекты на GitLab, которые переопределяют `rules` задач компонентов: добавить правило `if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH` с `variables: {PLATFORM_CI_CACHE_POLICY: pull-push}` (фрагмент — README, «Подключение на GitLab»), иначе кеш задачи не запишется.
 
 ### Самопроверка
 
 - Тесты фикстур (`TestFixtureLibrary`, `TestFixtureService`, `TestFixtureIgnoresGoCache`) идут параллельно; у каждого свой `TMPDIR` (блокировка golangci-lint).
-- Тесты правила кеша: `internal/workflows/cache_test.go`.
+- Тесты правила кеша обоих адаптеров: `internal/workflows/cache_test.go`.
 
 ## [0.4.1] - 2026-12-19
 
