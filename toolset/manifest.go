@@ -26,7 +26,11 @@ var platforms = [][2]string{
 }
 
 var (
-	nameRe   = regexp.MustCompile(`^[a-z0-9-]+$`)
+	nameRe = regexp.MustCompile(`^[a-z0-9-]+$`)
+	// versionRe — безопасный компонент пути (версия идёт в .bin/tools/<имя>/<версия>/).
+	versionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+-]*$`)
+	// tagRe — тег выпуска для записи с repo.
+	tagRe    = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
 	sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -48,8 +52,14 @@ func (p *PlatformOverride) UnmarshalYAML(n *yaml.Node) error {
 		return nil
 	case yaml.MappingNode:
 		var out PlatformOverride
+		if len(n.Content) == 0 {
+			return fmt.Errorf("строка %d: пустое исключение платформы, ожидалось none или {os, arch}", n.Line)
+		}
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
+			if v.Kind != yaml.ScalarNode || v.Value == "" {
+				return fmt.Errorf("строка %d: значение %q должно быть непустой строкой", v.Line, k.Value)
+			}
 			switch k.Value {
 			case "os":
 				out.OS = v.Value
@@ -144,6 +154,9 @@ func parse(data []byte, source, label string) ([]Tool, error) {
 	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%s: %w", label, err)
 	}
+	if err := checkPairs(data); err != nil {
+		return nil, fmt.Errorf("%s: %w", label, err)
+	}
 	seen := map[string]bool{}
 	for i := range f.Tools {
 		t := &f.Tools[i]
@@ -159,12 +172,51 @@ func parse(data []byte, source, label string) ([]Tool, error) {
 	return f.Tools, nil
 }
 
+// checkPairs проверяет, что у каждой записи с repo строка checksums_sha256
+// стоит сразу за строкой version: иначе Renovate не обновит пару одним изменением.
+func checkPairs(data []byte) error {
+	var doc yaml.Node
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return fmt.Errorf("разбор YAML: %w", err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "tools" || root.Content[i+1].Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, rec := range root.Content[i+1].Content {
+			if rec.Kind != yaml.MappingNode {
+				continue
+			}
+			lines := map[string]int{}
+			for j := 0; j+1 < len(rec.Content); j += 2 {
+				lines[rec.Content[j].Value] = rec.Content[j].Line
+			}
+			if _, ok := lines["repo"]; !ok {
+				continue
+			}
+			v, hasV := lines["version"]
+			c, hasC := lines["checksums_sha256"]
+			if hasV && hasC && c != v+1 {
+				return fmt.Errorf("строка %d: checksums_sha256 должна идти сразу за version (строка %d)", c, v)
+			}
+		}
+	}
+	return nil
+}
+
 func (t Tool) validate() error {
 	if !nameRe.MatchString(t.Name) {
 		return fmt.Errorf("имя %q: допустимы [a-z0-9-]+", t.Name)
 	}
-	if t.Version == "" {
-		return fmt.Errorf("%s: не задан version", t.Name)
+	if !versionRe.MatchString(t.Version) || strings.Contains(t.Version, "..") {
+		return fmt.Errorf("%s: version %q не годится как имя каталога (без '/', '..', пустого значения)", t.Name, t.Version)
 	}
 	if t.GoPackage == "" {
 		return fmt.Errorf("%s: не задан go_package", t.Name)
@@ -175,7 +227,14 @@ func (t Tool) validate() error {
 		}
 	}
 	if t.Repo == "" {
+		if t.Asset != "" || t.Checksums != "" || t.ChecksumsSHA256 != "" || t.Binary != "" ||
+			t.Format != "" || len(t.OS) > 0 || len(t.Arch) > 0 || len(t.Platforms) > 0 {
+			return fmt.Errorf("%s: поля вложения (asset, checksums, checksums_sha256, binary, format, os, arch, platforms) заданы без repo", t.Name)
+		}
 		return nil
+	}
+	if !tagRe.MatchString(t.Version) {
+		return fmt.Errorf("%s: version %q у записи с repo должна быть тегом vX.Y.Z", t.Name, t.Version)
 	}
 	if !sha256Re.MatchString(t.ChecksumsSHA256) {
 		return fmt.Errorf("%s: checksums_sha256 должен быть 64 символа hex в нижнем регистре", t.Name)

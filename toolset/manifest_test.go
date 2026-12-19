@@ -74,19 +74,31 @@ func TestEmbeddedManifestValid(t *testing.T) {
 }
 
 func TestPairAdjacent(t *testing.T) {
+	tools, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	lines := strings.Split(string(manifestYAML), "\n")
-	pairs := 0
-	for i, line := range lines {
-		if !strings.Contains(line, "version:") || !strings.Contains(line, "renovate-pair:") {
+	for _, tool := range tools {
+		if tool.Repo == "" {
 			continue
 		}
-		pairs++
-		if i+1 >= len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[i+1]), "checksums_sha256:") {
-			t.Errorf("строка %d: после version нет checksums_sha256", i+1)
+		found := false
+		for i, line := range lines {
+			if !strings.Contains(line, "depName="+tool.Repo) {
+				continue
+			}
+			found = true
+			if !strings.Contains(line, "version:") || !strings.Contains(line, "renovate-pair:") {
+				t.Errorf("%s: у строки version нет маркера renovate-pair", tool.Name)
+			}
+			if i+1 >= len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[i+1]), "checksums_sha256:") {
+				t.Errorf("%s: после version нет checksums_sha256", tool.Name)
+			}
 		}
-	}
-	if pairs == 0 {
-		t.Fatal("в манифесте нет ни одной пары renovate-pair")
+		if !found {
+			t.Errorf("%s: нет строки version с depName=%s", tool.Name, tool.Repo)
+		}
 	}
 }
 
@@ -144,13 +156,26 @@ func TestOverlayErrors(t *testing.T) {
     go_package: example.com/x
 `
 	cases := map[string]string{
-		"не YAML":                  "tools: [unclosed\n  - : :",
-		"неизвестное поле":         "tools:\n  - name: x\n    version: v1\n    go_package: p\n    bogus: 1\n",
-		"хеш не 64 hex":            "tools:\n  - name: x\n" + strings.Replace(valid, strings.Repeat("b", 64), "abc", 1),
-		"repo без asset":           "tools:\n  - name: x\n" + strings.Replace(valid, "    asset: x_{{.OS}}_{{.Arch}}.tar.gz\n", "", 1),
-		"повтор имени":             "tools:\n  - name: x\n    version: v1\n    go_package: p\n  - name: x\n    version: v2\n    go_package: p\n",
-		"шаблон без платформы":     "tools:\n  - name: x\n" + strings.Replace(valid, "x_{{.OS}}_{{.Arch}}.tar.gz", "x.tar.gz", 1),
-		"неизвестное поле шаблона": "tools:\n  - name: x\n" + strings.Replace(valid, "{{.OS}}", "{{.Nope}}", 1),
+		"поля вложения без repo":     "tools:\n  - name: x\n    version: v1.0.0\n    go_package: p\n    asset: a.tar.gz\n",
+		"хеш не рядом с version":     "tools:\n  - name: x\n    repo: o/r\n    version: v1.0.0\n    checksums: s.txt\n    checksums_sha256: " + strings.Repeat("b", 64) + "\n    asset: x_{{.OS}}_{{.Arch}}.tar.gz\n    binary: x\n    go_package: p\n",
+		"version с косой чертой":     "tools:\n  - name: x\n    version: ../v1\n    go_package: p\n",
+		"version пустой":             "tools:\n  - name: x\n    go_package: p\n",
+		"version не тег у repo":      "tools:\n  - name: x\n" + strings.Replace(valid, "v1.0.0", "main", 1),
+		"os не скаляр":               "tools:\n  - name: x\n    version: v1\n    go_package: p\n    platforms:\n      linux/amd64: {os: [a]}\n",
+		"пустое исключение":          "tools:\n  - name: x\n    version: v1\n    go_package: p\n    platforms:\n      linux/amd64: {}\n",
+		"неизвестный ключ платформы": "tools:\n  - name: x\n    version: v1\n    go_package: p\n    platforms:\n      linux/amd64: {bogus: a}\n",
+		"платформа вне списка":       "tools:\n  - name: x\n    version: v1\n    go_package: p\n    platforms:\n      windows/amd64: none\n",
+		"исключение не none":         "tools:\n  - name: x\n    version: v1\n    go_package: p\n    platforms:\n      linux/amd64: skip\n",
+		"неизвестный format":         "tools:\n  - name: x\n" + strings.Replace(valid, "    binary: x\n", "    binary: x\n    format: rar\n", 1),
+		"binary у формата binary":    "tools:\n  - name: x\n" + strings.Replace(valid, "x_{{.OS}}_{{.Arch}}.tar.gz", "x_{{.OS}}_{{.Arch}}", 1),
+		"архив без binary":           "tools:\n  - name: x\n" + strings.Replace(valid, "    binary: x\n", "", 1),
+		"не YAML":                    "tools: [unclosed\n  - : :",
+		"неизвестное поле":           "tools:\n  - name: x\n    version: v1\n    go_package: p\n    bogus: 1\n",
+		"хеш не 64 hex":              "tools:\n  - name: x\n" + strings.Replace(valid, strings.Repeat("b", 64), "abc", 1),
+		"repo без asset":             "tools:\n  - name: x\n" + strings.Replace(valid, "    asset: x_{{.OS}}_{{.Arch}}.tar.gz\n", "", 1),
+		"повтор имени":               "tools:\n  - name: x\n    version: v1\n    go_package: p\n  - name: x\n    version: v2\n    go_package: p\n",
+		"шаблон без платформы":       "tools:\n  - name: x\n" + strings.Replace(valid, "x_{{.OS}}_{{.Arch}}.tar.gz", "x.tar.gz", 1),
+		"неизвестное поле шаблона":   "tools:\n  - name: x\n" + strings.Replace(valid, "{{.OS}}", "{{.Nope}}", 1),
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -222,5 +247,23 @@ func TestFormatFromExtension(t *testing.T) {
 		if r.Format != c.format {
 			t.Errorf("%s: Format = %q, ждали %q", c.asset, r.Format, c.format)
 		}
+	}
+}
+
+func TestExplicitFormatAndUnsupportedPlatform(t *testing.T) {
+	tool := Tool{Name: "x", Repo: "o/r", Version: "v1.0.0", Asset: "x_{{.OS}}", Checksums: "s.txt", Format: "zip", Binary: "x"}
+	r, err := tool.Resolve("linux", "amd64")
+	if err != nil || r.Format != "zip" {
+		t.Errorf("явный format: %+v, %v", r, err)
+	}
+	if _, err := tool.Resolve("windows", "amd64"); err == nil {
+		t.Error("windows/amd64 должна давать ошибку")
+	}
+}
+
+func TestPairCheckOnOverlayText(t *testing.T) {
+	path := writeOverlay(t, "tools:\n  - name: x\n    repo: o/r\n    version: v1.0.0\n    asset: x_{{.OS}}_{{.Arch}}.tar.gz\n    checksums_sha256: "+strings.Repeat("b", 64)+"\n    checksums: s.txt\n    binary: x\n    go_package: p\n")
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "сразу за version") {
+		t.Errorf("ожидалась ошибка смежности, получено %v", err)
 	}
 }
