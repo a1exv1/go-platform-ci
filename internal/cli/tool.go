@@ -30,6 +30,10 @@ var execTool = syscall.Exec
 // toolBaseURL — адрес выпусков для установщика. Подменяется в тестах.
 var toolBaseURL = toolset.DefaultBaseURL
 
+// toolGOOS, toolGOARCH — платформа инструментов: платформа самого platform-ci.
+// Подменяются в тестах.
+var toolGOOS, toolGOARCH = runtime.GOOS, runtime.GOARCH
+
 // configError — ошибка аргументов, манифеста или дополнения: код выхода 2.
 type configError struct{ error }
 
@@ -67,7 +71,9 @@ func loadToolSet(env Env, overlay, dir string) (*toolSet, error) {
 	if err != nil {
 		return nil, configError{fmt.Errorf("каталог инструментов %s: %w", dir, err)}
 	}
-	return &toolSet{tools: tools, in: &toolset.Installer{Dir: abs, BaseURL: toolBaseURL, Log: env.Stderr}}, nil
+	return &toolSet{tools: tools, in: &toolset.Installer{
+		Dir: abs, BaseURL: toolBaseURL, GOOS: toolGOOS, GOARCH: toolGOARCH, Log: env.Stderr,
+	}}, nil
 }
 
 func (s *toolSet) find(name string) (toolset.Tool, error) {
@@ -79,7 +85,27 @@ func (s *toolSet) find(name string) (toolset.Tool, error) {
 		}
 		return toolset.Tool{}, configError{fmt.Errorf("инструмента %q нет в манифесте (есть: %s)", name, strings.Join(names, ", "))}
 	}
+	// Имена вложений для платформы: ошибка здесь — ошибка манифеста (код 2),
+	// а не скачивания.
+	if _, err := t.Resolve(toolGOOS, toolGOARCH); err != nil {
+		return toolset.Tool{}, configError{err}
+	}
 	return t, nil
+}
+
+// toolNames разбирает флаги действия и возвращает имена. Флаги задаются
+// до имён: флаг после имени — ошибка, а не имя инструмента. false — код 2.
+func toolNames(fs *flag.FlagSet, args []string, env Env) ([]string, bool) {
+	if err := fs.Parse(args); err != nil {
+		return nil, false
+	}
+	for _, a := range fs.Args() {
+		if strings.HasPrefix(a, "-") {
+			fmt.Fprintf(env.Stderr, "%s: флаги задаются до имён инструментов: %s\n", fs.Name(), a)
+			return nil, false
+		}
+	}
+	return fs.Args(), true
 }
 
 // toolCommand — команда запуска инструмента name для подкоманд platform-ci:
@@ -159,6 +185,10 @@ func runToolRun(ctx context.Context, fs *flag.FlagSet, args []string, load func(
 		return 2
 	}
 	rest := fs.Args()
+	if len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		fmt.Fprintf(env.Stderr, "tool run: флаги задаются до имени инструмента: %s\n", rest[0])
+		return 2
+	}
 	if len(rest) == 0 {
 		fmt.Fprintln(env.Stderr, "tool run: укажите имя инструмента")
 		return 2
@@ -198,10 +228,10 @@ func runToolRun(ctx context.Context, fs *flag.FlagSet, args []string, load func(
 
 func runToolInstall(ctx context.Context, fs *flag.FlagSet, args []string, load func() (*toolSet, error), env Env) int {
 	version := fs.String("version", "", "версия вместо манифеста: ставить нечего, запуск через go run")
-	if err := fs.Parse(args); err != nil {
+	names, ok := toolNames(fs, args, env)
+	if !ok {
 		return 2
 	}
-	names := fs.Args()
 	if *version != "" && len(names) == 0 {
 		fmt.Fprintln(env.Stderr, "tool install: --version задаётся вместе с именами инструментов")
 		return 2
@@ -210,16 +240,24 @@ func runToolInstall(ctx context.Context, fs *flag.FlagSet, args []string, load f
 	if err != nil {
 		return toolFail(env, err)
 	}
-	selected := s.tools
-	if len(names) > 0 {
-		selected = nil
-		for _, n := range names {
-			t, err := s.find(n)
-			if err != nil {
-				return toolFail(env, err)
-			}
-			selected = append(selected, t)
+	if len(names) == 0 {
+		for _, t := range s.tools {
+			names = append(names, t.Name)
 		}
+	}
+	// Все имена проверяются до установки; повтор имени ставит инструмент один раз.
+	var selected []toolset.Tool
+	seen := map[string]bool{}
+	for _, n := range names {
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		t, err := s.find(n)
+		if err != nil {
+			return toolFail(env, err)
+		}
+		selected = append(selected, t)
 	}
 	code := 0
 	for _, t := range selected {
@@ -231,7 +269,7 @@ func runToolInstall(ctx context.Context, fs *flag.FlagSet, args []string, load f
 		_, err := s.in.Install(ctx, t)
 		switch {
 		case errors.Is(err, toolset.ErrFromSource):
-			r, _ := t.Resolve(runtime.GOOS, runtime.GOARCH)
+			r, _ := t.Resolve(toolGOOS, toolGOARCH)
 			fmt.Fprintf(env.Stderr, "platform-ci tool: %s %s: ставить нечего, запуск через go run %s@%s (%s)\n",
 				t.Name, t.Version, t.GoPackage, t.Version, r.Reason)
 		case err != nil:
@@ -242,10 +280,11 @@ func runToolInstall(ctx context.Context, fs *flag.FlagSet, args []string, load f
 }
 
 func runToolPath(ctx context.Context, fs *flag.FlagSet, args []string, load func() (*toolSet, error), env Env) int {
-	if err := fs.Parse(args); err != nil {
+	names, ok := toolNames(fs, args, env)
+	if !ok {
 		return 2
 	}
-	if fs.NArg() != 1 {
+	if len(names) != 1 {
 		fmt.Fprintln(env.Stderr, "tool path: укажите одно имя инструмента")
 		return 2
 	}
@@ -253,7 +292,7 @@ func runToolPath(ctx context.Context, fs *flag.FlagSet, args []string, load func
 	if err != nil {
 		return toolFail(env, err)
 	}
-	t, err := s.find(fs.Arg(0))
+	t, err := s.find(names[0])
 	if err != nil {
 		return toolFail(env, err)
 	}
@@ -270,7 +309,12 @@ func runToolPath(ctx context.Context, fs *flag.FlagSet, args []string, load func
 }
 
 func runToolList(_ context.Context, fs *flag.FlagSet, args []string, load func() (*toolSet, error), env Env) int {
-	if !parse(fs, args, env.Stderr) {
+	names, ok := toolNames(fs, args, env)
+	if !ok {
+		return 2
+	}
+	if len(names) != 0 {
+		fmt.Fprintf(env.Stderr, "tool list: лишние аргументы: %s\n", strings.Join(names, " "))
 		return 2
 	}
 	s, err := load()
@@ -285,7 +329,7 @@ func runToolList(_ context.Context, fs *flag.FlagSet, args []string, load func()
 			source = "встроенный"
 		}
 		method := "binary"
-		if r, err := t.Resolve(runtime.GOOS, runtime.GOARCH); err != nil || r.FromSource {
+		if r, err := t.Resolve(toolGOOS, toolGOARCH); err != nil || r.FromSource {
 			method = "go run"
 		}
 		installed := "нет"

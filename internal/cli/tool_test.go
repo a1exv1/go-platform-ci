@@ -343,3 +343,69 @@ func TestToolList(t *testing.T) {
 		t.Fatalf("нет строк для %v:\n%s", want, stdout)
 	}
 }
+
+// Ошибка имён вложений для платформы — ошибка манифеста: код 2, без сети.
+func TestToolUnsupportedPlatform(t *testing.T) {
+	chdir(t, t.TempDir())
+	f := newFakeTools(t, false)
+	calls := stubExec(t)
+	oldOS, oldArch := toolGOOS, toolGOARCH
+	toolGOOS, toolGOARCH = "windows", "amd64"
+	t.Cleanup(func() { toolGOOS, toolGOARCH = oldOS, oldArch })
+	for _, args := range [][]string{
+		{"tool", "run", "gotestsum"},
+		{"tool", "path", "gotestsum"},
+		{"tool", "install", "gotestsum"},
+		{"tool", "install"},
+	} {
+		if code, _, stderr := run(t, nil, args...); code != 2 || !strings.Contains(stderr, "windows/amd64") {
+			t.Errorf("%q: код %d %q", args, code, stderr)
+		}
+	}
+	if len(*calls) != 0 || f.requests() != 0 {
+		t.Fatalf("exec %v, запросов %d", *calls, f.requests())
+	}
+	// image получает ko тем же путём.
+	stubTool(t, "", nil)
+	if err := os.MkdirAll(filepath.Join("cmd", "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := run(t, ghMain, "image", "--push"); code != 2 || !strings.Contains(stderr, "windows/amd64") {
+		t.Fatalf("image: код %d %q", code, stderr)
+	}
+}
+
+// Флаги задаются до имён во всех действиях; флаг после имени — код 2, а не имя.
+func TestToolFlagsAfterNames(t *testing.T) {
+	chdir(t, t.TempDir())
+	f := newFakeTools(t, false)
+	calls := stubExec(t)
+	for _, args := range [][]string{
+		{"tool", "path", "ko", "--dir", "x"},
+		{"tool", "install", "ko", "--dir", "x"},
+		{"tool", "list", "--dir"},
+		{"tool", "list", "ko"},
+	} {
+		if code, _, stderr := run(t, nil, args...); code != 2 || stderr == "" {
+			t.Errorf("%q: код %d %q", args, code, stderr)
+		}
+	}
+	if code, _, stderr := run(t, nil, "tool", "path", "ko", "--dir", "x"); !strings.Contains(stderr, "флаги задаются до имён") {
+		t.Errorf("код %d %q", code, stderr)
+	}
+	if len(*calls) != 0 || f.requests() != 0 {
+		t.Fatalf("exec %v, запросов %d", *calls, f.requests())
+	}
+}
+
+func TestToolInstallDedupe(t *testing.T) {
+	chdir(t, t.TempDir())
+	code, _, stderr := run(t, nil, "tool", "install", "--version", "v0.18.0", "ko", "ko")
+	if code != 0 || strings.Count(stderr, "\n") != 1 {
+		t.Fatalf("код %d %q", code, stderr)
+	}
+	code, _, stderr = run(t, nil, "tool", "install", "govulncheck", "govulncheck")
+	if code != 0 || strings.Count(stderr, "ставить нечего") != 1 {
+		t.Fatalf("код %d %q", code, stderr)
+	}
+}
