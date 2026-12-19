@@ -3,6 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,5 +163,84 @@ func TestReleaseCheckSHAFromGit(t *testing.T) {
 	code, _, stderr := run(t, nil, args...)
 	if code != 0 || len(*calls) != 1 || !strings.HasSuffix((*calls)[0], "@deadbeef") {
 		t.Fatalf("код %d, вызовы %q, stderr %q", code, *calls, stderr)
+	}
+}
+
+var glMain = map[string]string{
+	"GITLAB_CI": "true", "CI_SERVER_URL": "https://gitlab.com", "CI_PROJECT_PATH": "g/p",
+	"CI_COMMIT_BRANCH": "main", "CI_COMMIT_SHA": "abc", "CI_PIPELINE_SOURCE": "web",
+}
+
+// Ветка ушла вперёд — и при запуске из GitLab-окружения.
+func TestReleaseCheckStaleBranch(t *testing.T) {
+	d := releaseDir(t)
+	stubGit(t, &fakeGit{mainSHA: "def", tags: map[string]string{"v0.1.0": "x"}})
+	args := checkArgs(d)
+	args = args[:len(args)-2] // без --ci-workflow
+	code, _, stderr := run(t, glMain, args...)
+	if code != 1 || !strings.Contains(stderr, "main ушла вперёд") {
+		t.Fatalf("код %d, stderr %q", code, stderr)
+	}
+}
+
+func TestReleaseCheckSecondCI(t *testing.T) {
+	const projectURL = "https://gitlab.com/a1exv1/go-platform-ci"
+	cases := []struct {
+		name string
+		body string
+		code int
+		want string
+	}{
+		{"успех", `[{"status":"success","web_url":"https://gitlab.com/p/-/pipelines/1"}]`, 0, "второй CI на abc успешен"},
+		{"упал", `[{"status":"failed","web_url":"https://gitlab.com/p/-/pipelines/2"}]`, 1, "https://gitlab.com/p/-/pipelines/2"},
+		{"ручной запуск", `[{"status":"manual","web_url":"https://gitlab.com/p/-/pipelines/3"}]`, 1, "https://gitlab.com/p/-/pipelines/3"},
+		{"отменён", `[{"status":"canceled","web_url":"https://gitlab.com/p/-/pipelines/4"}]`, 1, "https://gitlab.com/p/-/pipelines/4"},
+		{"нет пайплайна", `[]`, 1, "glab ci run -R a1exv1/go-platform-ci -b main"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var gotPath, gotAuth string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath, gotAuth = r.URL.RawPath, r.Header.Get("PRIVATE-TOKEN")+r.Header.Get("JOB-TOKEN")+r.Header.Get("Authorization")
+				fmt.Fprint(w, c.body)
+			}))
+			defer srv.Close()
+			d := releaseDir(t)
+			stubGit(t, &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}})
+			args := checkArgs(d, "--second-ci-url", projectURL, "--second-ci-api-url", srv.URL)
+			args = append(args[:len(args)-6], args[len(args)-4:]...) // без --ci-workflow ci.yml
+			env := with(with(glMain, "CI_JOB_TOKEN", "job-secret"), "GITLAB_TOKEN", "pat-secret")
+			code, stdout, stderr := run(t, env, args...)
+			if code != c.code || !strings.Contains(stdout+stderr, c.want) {
+				t.Fatalf("код %d, want %d; stdout %q; stderr %q", code, c.code, stdout, stderr)
+			}
+			if gotAuth != "" {
+				t.Fatalf("второй CI получил токен: %q", gotAuth)
+			}
+			if !strings.Contains(gotPath, "a1exv1%2Fgo-platform-ci") {
+				t.Fatalf("путь запроса %q", gotPath)
+			}
+		})
+	}
+}
+
+func TestReleaseCheckSecondCIBadInput(t *testing.T) {
+	d := releaseDir(t)
+	stubGit(t, &fakeGit{mainSHA: "abc"})
+	base := checkArgs(d)
+	base = base[:len(base)-2]
+	for name, extra := range map[string][]string{
+		"адрес без проекта": {"--second-ci-url", "https://gitlab.com", "--sha", "abc"},
+		"не gitlab":         {"--second-ci-url", "https://gitlab.com/g/p", "--second-ci-forge", "github", "--sha", "abc"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if code, _, stderr := run(t, nil, append(append([]string{}, base...), extra...)...); code != 2 {
+				t.Fatalf("код %d, stderr %q", code, stderr)
+			}
+		})
+	}
+	noBranch := releaseArgs(d, "--second-ci-url", "https://gitlab.com/g/p")
+	if code, _, stderr := run(t, nil, noBranch...); code != 2 || !strings.Contains(stderr, "--branch") {
+		t.Fatalf("без --branch: код %d, stderr %q", code, stderr)
 	}
 }

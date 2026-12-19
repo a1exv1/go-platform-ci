@@ -63,6 +63,18 @@ on:
         description: Версия Task
         type: string
         default: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      second-ci-url:
+        description: >-
+          Служебный: адрес проекта второго CI на GitLab (зеркало); его пайплайн на коммите должен быть
+          успешным (пусто — не проверять)
+        type: string
+        default: ""
+      skip-second-ci:
+        description: >-
+          Служебный: выпустить без проверки второго CI; в Release добавляется строка
+          «Адаптер GitLab в этой версии не проверен.»
+        type: boolean
+        default: false
       trusted-hosts:
         description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
         type: string
@@ -103,7 +115,9 @@ jobs:
           VERSION: ${{ inputs.version }}
           CI_WORKFLOW: ${{ inputs.ci-workflow }}
           PROXY_CHECK: ${{ inputs.proxy-check }}
-        run: task --trusted-hosts "$TRUSTED_HOSTS" release-check VERSION="$VERSION" BRANCH=main CI_WORKFLOW="$CI_WORKFLOW" RELEASE_PROXY_CHECK="$PROXY_CHECK"
+          # При skip-second-ci адрес не передаётся, и проверка второго CI не выполняется.
+          SECOND_CI_URL: ${{ !inputs.skip-second-ci && inputs.second-ci-url || '' }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" release-check VERSION="$VERSION" BRANCH=main CI_WORKFLOW="$CI_WORKFLOW" RELEASE_PROXY_CHECK="$PROXY_CHECK" SECOND_CI_URL="$SECOND_CI_URL"
 
   publish:
     name: publish
@@ -136,7 +150,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: task --trusted-hosts "$TRUSTED_HOSTS" release-publish VERSION="$VERSION"
+          SECOND_CI_SKIPPED: ${{ inputs.skip-second-ci }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" release-publish VERSION="$VERSION" SECOND_CI_SKIPPED="$SECOND_CI_SKIPPED"
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles('.ci-out/summary/release.md') != '' }}
         run: cat .ci-out/summary/release.md >>"$GITHUB_STEP_SUMMARY"

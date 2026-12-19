@@ -9,6 +9,10 @@ on:
         description: Версия выпуска vX.Y.Z
         type: string
         required: true
+      skip-second-ci:
+        description: Выпустить без проверки зеркала на GitLab (в Release будет пометка «не проверен»)
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -26,3 +30,5 @@ jobs:
       # ci.yml на теге проверяет путь публикации образа по тегу, как у сервиса:
       # фикстура публикуется в ghcr.io/a1exv1/go-platform-ci/fixture-service:vX.Y.Z.
       dispatch-workflow: ci.yml
+      second-ci-url: https://gitlab.com/a1exv1/go-platform-ci
+      skip-second-ci: ${{ inputs.skip-second-ci }}
