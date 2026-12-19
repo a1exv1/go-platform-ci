@@ -204,3 +204,101 @@ func TestPlatformCIGoIdentical(t *testing.T) {
 		}
 	}
 }
+
+// reservedKeys — ключи верхнего уровня конфигурации GitLab, которые не задачи.
+var reservedKeys = map[string]bool{"include": true, "workflow": true, "stages": true, "variables": true, "default": true, "spec": true}
+
+// componentJobs — имена задач, которые создаёт подключение компонента name с префиксом prefix:
+// ключи тела с подставленным $[[ inputs.artifact-prefix ]], без скрытых (с точки) и служебных;
+// вложенные include: component этого же проекта раскрываются с тем же префиксом.
+func componentJobs(t *testing.T, all map[string]component, name, prefix string, depth int) []string {
+	t.Helper()
+	c, ok := all[name]
+	if !ok {
+		t.Fatalf("нет компонента %s в templates/", name)
+	}
+	var out []string
+	for k := range c.Body {
+		if reservedKeys[k] {
+			continue
+		}
+		job := strings.ReplaceAll(k, "$[[ inputs.artifact-prefix ]]", prefix)
+		if !strings.HasPrefix(job, ".") {
+			out = append(out, job)
+		}
+	}
+	if depth > 3 {
+		return out
+	}
+	inc, _ := c.Body["include"].([]any)
+	for _, e := range inc {
+		m, _ := e.(map[string]any)
+		ref, _ := m["component"].(string)
+		if !strings.Contains(ref, "/a1exv1/go-platform-ci/") {
+			continue
+		}
+		out = append(out, componentJobs(t, all, componentName(ref), prefix, depth+1)...)
+	}
+	return out
+}
+
+// componentName — имя компонента из ссылки <сервер>/<путь>/<имя>@<ref>.
+func componentName(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	return ref[strings.LastIndex(ref, "/")+1:]
+}
+
+// TestRootGitLabNeeds — needs задачи contract в корневом .gitlab-ci.yml называют задачи так, как их
+// создают подключённые компоненты (<artifact-prefix><ключ задачи в templates/>), и перечисляют все
+// такие задачи: опечатка в имени или новая задача компонента без строки в needs — ошибка здесь,
+// а не в пайплайне зеркала.
+func TestRootGitLabNeeds(t *testing.T) {
+	all := loadComponents(t)
+	b, err := os.ReadFile("../../.gitlab-ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(b, &root); err != nil {
+		t.Fatal(err)
+	}
+	inc, _ := root["include"].([]any)
+	want := map[string]bool{}
+	for _, e := range inc {
+		m, _ := e.(map[string]any)
+		ref, _ := m["component"].(string)
+		inputs, _ := m["inputs"].(map[string]any)
+		prefix, _ := inputs["artifact-prefix"].(string)
+		for _, j := range componentJobs(t, all, componentName(ref), prefix, 0) {
+			want[j] = true
+		}
+	}
+	if len(want) == 0 {
+		t.Fatal(".gitlab-ci.yml: подключения компонентов не разобраны")
+	}
+	contract, _ := root["contract"].(map[string]any)
+	needs, _ := contract["needs"].([]any)
+	got := map[string]bool{}
+	for _, n := range needs {
+		var name string
+		switch v := n.(type) {
+		case string:
+			name = v
+		case map[string]any:
+			name, _ = v["job"].(string)
+		}
+		if name == "" {
+			t.Errorf("contract.needs: элемент без имени задачи: %v", n)
+			continue
+		}
+		got[name] = true
+		if !want[name] {
+			t.Errorf("contract.needs: задачи %q подключения не создают (ожидается <artifact-prefix><задача компонента>)", name)
+		}
+	}
+	for j := range want {
+		if !got[j] {
+			t.Errorf("contract.needs: нет задачи %q подключённого компонента", j)
+		}
+	}
+}

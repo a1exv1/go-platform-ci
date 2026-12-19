@@ -64,8 +64,8 @@ upgrade:
 # tests/<фикстура>/.ci-out/, поэтому на GitLab сравнение — по объединению задач фикстуры, а не по
 # задаче (internal/contract). Задачи без файлов в .ci-out/ (version-check, tidy, generate, vuln,
 # arch-lint) в needs тоже: сверка — после всех задач фикстур. Сборка образа — ko-image или
-# image-publish в зависимости от ветки (optional). Задачи service-integration нет: у сервиса нет
-# *_integration_test.go (rules:exists).
+# image-publish в зависимости от ветки (optional). service-integration — optional: у сервиса нет
+# *_integration_test.go (rules:exists), задачи нет. Имена в needs сверяет TestRootGitLabNeeds.
 contract:
   extends: .ci-root-go
   stage: .post
@@ -89,6 +89,8 @@ contract:
     - service-vuln
     - service-arch-lint
     - service-proto
+    - job: service-integration
+      optional: true
     - job: service-ko-image
       optional: true
     - job: service-image-publish
