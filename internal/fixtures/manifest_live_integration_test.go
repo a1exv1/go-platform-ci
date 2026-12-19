@@ -53,6 +53,12 @@ func TestManifestLive(t *testing.T) {
 					t.Fatalf("%s/%s: %v", pl[0], pl[1], err)
 				}
 				if r.FromSource {
+					// Вложения нет только там, где манифест это явно говорит (platforms: none).
+					if tool.Platforms[pl[0]+"/"+pl[1]].None {
+						t.Logf("%s/%s: вложения нет по манифесту (none)", pl[0], pl[1])
+						continue
+					}
+					t.Errorf("%s/%s: у записи с repo нет вложения (%s)", pl[0], pl[1], r.Reason)
 					continue
 				}
 				body, ok := sums[r.ChecksumsName]
@@ -72,7 +78,13 @@ func TestManifestLive(t *testing.T) {
 			inst := &toolset.Installer{Dir: t.TempDir(), Log: io.Discard}
 			bin, err := inst.Install(ctx, tool)
 			if errors.Is(err, toolset.ErrFromSource) {
-				return // для платформы теста вложения нет
+				if !supported(runtime.GOOS, runtime.GOARCH) {
+					t.Skipf("платформа теста %s/%s не из поддерживаемых", runtime.GOOS, runtime.GOARCH)
+				}
+				if tool.Platforms[runtime.GOOS+"/"+runtime.GOARCH].None {
+					t.Skipf("для %s/%s вложения нет по манифесту (none)", runtime.GOOS, runtime.GOARCH)
+				}
+				t.Fatalf("у записи с repo нет бинарника для %s/%s: %v", runtime.GOOS, runtime.GOARCH, err)
 			}
 			if err != nil {
 				t.Fatalf("установка для %s/%s: %v", runtime.GOOS, runtime.GOARCH, err)
@@ -85,8 +97,21 @@ func TestManifestLive(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s %s: %v\n%s", bin, strings.Join(args, " "), err, out)
 			}
+			// Версия манифеста без «v» входит в вывод (gotestsum печатает с «v», остальные без).
+			if want := strings.TrimPrefix(tool.Version, "v"); !bytes.Contains(out, []byte(want)) {
+				t.Errorf("вывод версии не содержит %s:\n%s", want, out)
+			}
 		})
 	}
+}
+
+func supported(goos, goarch string) bool {
+	for _, p := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "arm64"}, {"darwin", "amd64"}} {
+		if p[0] == goos && p[1] == goarch {
+			return true
+		}
+	}
+	return false
 }
 
 func download(ctx context.Context, t *testing.T, tool toolset.Tool, file string) []byte {
