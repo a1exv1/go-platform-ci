@@ -69,10 +69,18 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, b.String())
 }
 
-// Version — версия модуля platform-ci из сборки: у go install <модуль>@vX.Y.Z это vX.Y.Z;
+// version — версия выпуска, задаётся при сборке: -ldflags "-X github.com/a1exv1/go-platform-ci/internal/cli.version=vX.Y.Z"
+// (задача dist корневого Taskfile). У go install и go build без -ldflags пуста.
+var version string
+
+// Version — версия platform-ci. Сначала версия выпуска из -ldflags (бинарники выпуска собираются
+// с -buildvcs=false, и данных VCS в них нет). Иначе версия модуля из сборки: у go install <модуль>@vX.Y.Z это vX.Y.Z;
 // у go build в git-репозитории Go 1.24+ ставит версию из VCS (например v0.2.0+dirty
 // или псевдоверсию); без сведений о версии — devel.
 func Version() string {
+	if version != "" {
+		return version
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok || bi.Main.Version == "" || bi.Main.Version == "(devel)" {
 		return "devel"
