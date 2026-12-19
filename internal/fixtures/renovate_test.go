@@ -487,18 +487,28 @@ func assertEachDepOnce(t *testing.T, root string, flat []extracted) {
 			t.Errorf("%s: %s %s извлекают несколько менеджеров: %v", k.file, k.name, k.value, m)
 		}
 	}
+	// В шаблонах и .gitlab-ci.yml regex-извлечений в файле ровно столько, сколько строк с аннотацией
+	// (`# renovate:` и `# renovate-pair:`; пара — одна зависимость).
+	perFile := map[string]int{}
 	for k, n := range regexN {
-		if !strings.HasPrefix(k.file, "templates/") && k.file != ".gitlab-ci.yml" {
+		perFile[k.file] += n
+	}
+	for _, e := range flat {
+		f := e.file
+		if !strings.HasPrefix(f, "templates/") && f != ".gitlab-ci.yml" {
 			continue
 		}
-		lines := 0
-		for _, l := range strings.Split(readFile(t, filepath.Join(root, k.file)), "\n") {
-			if strings.Contains(l, "renovate") && strings.Contains(l, k.value) && strings.Contains(l, k.name) {
-				lines++
-			}
+		if _, ok := perFile[f]; !ok {
+			perFile[f] = 0
 		}
-		if n > lines {
-			t.Errorf("%s: %s %s извлечён regex-ом %d раз, строк с аннотацией %d", k.file, k.name, k.value, n, lines)
+	}
+	annotation := regexp.MustCompile(`#\s*renovate(-pair)?:`)
+	for f, n := range perFile {
+		if !strings.HasPrefix(f, "templates/") && f != ".gitlab-ci.yml" {
+			continue
+		}
+		if want := len(annotation.FindAllString(readFile(t, filepath.Join(root, f)), -1)); n != want {
+			t.Errorf("%s: regex извлёк %d зависимостей, строк с аннотацией %d", f, n, want)
 		}
 	}
 }
