@@ -51,8 +51,12 @@ func (g *GitLab) CIStatus(ctx context.Context, sha, ref, _ string) (Status, erro
 	}
 }
 
-// CreateRelease создаёт тег и релиз на коммите sha.
-func (g *GitLab) CreateRelease(ctx context.Context, tag, sha, notes string) (string, error) {
+// CreateRelease создаёт тег и релиз на коммите sha. Вложения не поддерживаются: с непустым assets —
+// ErrAssetsUnsupported без запросов к API.
+func (g *GitLab) CreateRelease(ctx context.Context, tag, sha, notes string, assets []Asset) (string, error) {
+	if len(assets) > 0 {
+		return "", ErrAssetsUnsupported
+	}
 	body := map[string]any{"tag_name": tag, "ref": sha, "name": tag, "description": notes}
 	var resp struct {
 		Links struct {

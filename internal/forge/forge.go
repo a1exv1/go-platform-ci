@@ -35,14 +35,26 @@ type Forge interface {
 	// GitHub: GET /repos/{repo}/actions/workflows/{workflow}/runs?head_sha&branch&event=push&per_page=1.
 	// GitLab: GET /projects/:id/pipelines?sha&ref&per_page=1&order_by=id&sort=desc, workflow не используется.
 	CIStatus(ctx context.Context, sha, ref, workflow string) (Status, error)
-	// CreateRelease создаёт тег tag на коммите sha и релиз с заголовком tag и текстом notes; возвращает адрес релиза.
-	// GitHub: POST /repos/{repo}/releases {tag_name, target_commitish, name, body}.
-	// GitLab: POST /projects/:id/releases {tag_name, ref, name, description}.
-	CreateRelease(ctx context.Context, tag, sha, notes string) (url string, err error)
+	// CreateRelease создаёт тег tag на коммите sha и релиз с заголовком tag, текстом notes и вложениями assets;
+	// возвращает адрес релиза. Пустой assets:
+	// GitHub — POST /repos/{repo}/releases {tag_name, target_commitish, name, body};
+	// GitLab — POST /projects/:id/releases {tag_name, ref, name, description}.
+	// С вложениями GitHub публикует выпуск атомарно (черновик → загрузка → публикация, см. GitHub.CreateRelease),
+	// GitLab возвращает ErrAssetsUnsupported без запросов к API.
+	CreateRelease(ctx context.Context, tag, sha, notes string, assets []Asset) (url string, err error)
 }
+
+// Asset — вложение выпуска: имя в выпуске и путь к файлу.
+type Asset struct{ Name, Path string }
+
+// ErrAssetsUnsupported — вложения выпуска на GitLab не реализованы (решение 20 спецификации v0.5).
+var ErrAssetsUnsupported = errors.New("вложения на GitLab не поддерживаются")
 
 // Timeout — таймаут одного запроса к API.
 const Timeout = 30 * time.Second
+
+// UploadTimeout — таймаут загрузки одного вложения: файл больше тела обычного запроса.
+const UploadTimeout = 10 * time.Minute
 
 // Options — выбор реализации вне CI и перекрытие адреса API.
 type Options struct {

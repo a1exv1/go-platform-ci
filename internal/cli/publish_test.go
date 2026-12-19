@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,6 +52,7 @@ type fakeForge struct {
 	status   forge.Status
 	err      error
 	created  []string
+	assets   [][]forge.Asset
 	onCreate func()
 }
 
@@ -56,8 +60,9 @@ func (f *fakeForge) CIStatus(context.Context, string, string, string) (forge.Sta
 	return f.status, f.err
 }
 
-func (f *fakeForge) CreateRelease(_ context.Context, tag, sha, notes string) (string, error) {
+func (f *fakeForge) CreateRelease(_ context.Context, tag, sha, notes string, assets []forge.Asset) (string, error) {
 	f.created = append(f.created, tag+"@"+sha+"\n"+notes)
+	f.assets = append(f.assets, assets)
 	if f.onCreate != nil {
 		f.onCreate()
 	}
@@ -238,4 +243,122 @@ func TestReleasePublishSecondCISkippedCreated(t *testing.T) {
 	if !strings.HasSuffix(f.created[0], "\n\nАдаптер GitLab в этой версии не проверен.") || strings.Contains(f.created[0], "\n\n\n") {
 		t.Fatalf("текст релиза: %q", f.created[0])
 	}
+}
+
+func sha256hex(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// assetsDir — каталог вложений: файлы files и checksums.txt с суммами sums (имя → строка файла сумм).
+func assetsDir(t *testing.T, files map[string]string, sums string) string {
+	t.Helper()
+	d := t.TempDir()
+	for name, body := range files {
+		write(t, d, name, body)
+	}
+	if sums != "" {
+		write(t, d, "checksums.txt", sums)
+	}
+	return d
+}
+
+func TestPublishAssetsDir(t *testing.T) {
+	files := map[string]string{"tool_linux_amd64": "linux", "tool_darwin_arm64": "darwin"}
+	good := sha256hex("darwin") + "  tool_darwin_arm64\n" + sha256hex("linux") + "  tool_linux_amd64\n"
+
+	bad := []struct {
+		name  string
+		files map[string]string
+		sums  string
+		sub   bool
+		want  string
+	}{
+		{"нет checksums.txt", files, "", false, "нет checksums.txt"},
+		{"файл не покрыт", files, sha256hex("linux") + "  tool_linux_amd64\n", false, "tool_darwin_arm64: нет строки"},
+		{"сумма не сходится", files, sha256hex("darwin") + "  tool_darwin_arm64\n" + sha256hex("other") + "  tool_linux_amd64\n", false, "tool_linux_amd64: sha256"},
+		{"лишняя строка", files, good + sha256hex("x") + "  gone\n", false, "gone: строка есть, файла нет"},
+		{"повтор", files, good + sha256hex("linux") + "  tool_linux_amd64\n", false, "повторяется"},
+		{"не формат sha256sum", files, good + "zzz tool\n", false, "не в формате sha256sum"},
+		{"подкаталог", files, good, true, "подкаталог"},
+		{"только суммы", map[string]string{"checksums.txt": ""}, "", false, "кроме checksums.txt"},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			d := releaseDir(t)
+			stubGit(t, &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}})
+			f := &fakeForge{}
+			stubForge(t, f)
+			dir := assetsDir(t, c.files, c.sums)
+			if c.sub {
+				if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, extra := range [][]string{nil, {"--dry-run"}} {
+				code, _, stderr := run(t, ghMain, publishArgs(d, append([]string{"--assets-dir", dir}, extra...)...)...)
+				if code != 2 || len(f.created) != 0 || !strings.Contains(stderr, c.want) {
+					t.Fatalf("%v: код %d, создано %q, stderr %q", extra, code, f.created, stderr)
+				}
+			}
+		})
+	}
+
+	t.Run("dry-run", func(t *testing.T) {
+		d := releaseDir(t)
+		stubGit(t, &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}})
+		f := &fakeForge{}
+		stubForge(t, f)
+		dir := assetsDir(t, files, good)
+		code, stdout, stderr := run(t, ghMain, publishArgs(d, "--assets-dir", dir, "--dry-run")...)
+		if code != 0 || len(f.created) != 0 {
+			t.Fatalf("код %d, создано %q, stderr %q", code, f.created, stderr)
+		}
+		for _, name := range []string{"checksums.txt", "tool_darwin_arm64", "tool_linux_amd64"} {
+			if !strings.Contains(stdout, name) {
+				t.Fatalf("в dry-run нет %s: %q", name, stdout)
+			}
+		}
+	})
+
+	t.Run("выпуск", func(t *testing.T) {
+		d := releaseDir(t)
+		g := &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}}
+		stubGit(t, g)
+		f := &fakeForge{onCreate: func() { g.tags["v0.2.0"] = "abc" }}
+		stubForge(t, f)
+		dir := assetsDir(t, files, good)
+		code, _, stderr := run(t, ghMain, publishArgs(d, "--assets-dir", dir)...)
+		if code != 0 || len(f.assets) != 1 {
+			t.Fatalf("код %d, stderr %q", code, stderr)
+		}
+		want := []forge.Asset{
+			{Name: "checksums.txt", Path: filepath.Join(dir, "checksums.txt")},
+			{Name: "tool_darwin_arm64", Path: filepath.Join(dir, "tool_darwin_arm64")},
+			{Name: "tool_linux_amd64", Path: filepath.Join(dir, "tool_linux_amd64")},
+		}
+		if !slices.Equal(f.assets[0], want) {
+			t.Fatalf("вложения %v", f.assets[0])
+		}
+		s, _ := os.ReadFile(filepath.Join(d, "out", "summary", "release.md"))
+		for _, part := range []string{
+			"tool_linux_amd64", sha256hex("linux"), "tool_darwin_arm64", sha256hex("darwin"),
+			"checksums.txt", sha256hex(good),
+		} {
+			if !strings.Contains(string(s), part) {
+				t.Fatalf("в сводке нет %s: %q", part, s)
+			}
+		}
+	})
+
+	t.Run("без каталога", func(t *testing.T) {
+		d := releaseDir(t)
+		g := &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}}
+		stubGit(t, g)
+		f := &fakeForge{onCreate: func() { g.tags["v0.2.0"] = "abc" }}
+		stubForge(t, f)
+		if code, _, stderr := run(t, ghMain, publishArgs(d)...); code != 0 || len(f.assets) != 1 || f.assets[0] != nil {
+			t.Fatalf("код %d, вложения %v, stderr %q", code, f.assets, stderr)
+		}
+	})
 }
