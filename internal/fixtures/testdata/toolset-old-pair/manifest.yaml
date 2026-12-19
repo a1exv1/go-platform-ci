@@ -1,0 +1,10 @@
+# Манифест со старой парой buf: тест проверяет, что Renovate поднимает версию и хеш файла сумм вместе.
+tools:
+  - name: buf
+    repo: bufbuild/buf
+    version: v1.74.0 # renovate-pair: datasource=github-release-attachments depName=bufbuild/buf
+    checksums_sha256: ca4df0bbe2327eaaca4eda4035b49164b2a7fd47f42345bfa4a126b4c28f1efb
+    checksums: sha256.txt
+    asset: buf-{{.OS}}-{{.Arch}}.tar.gz
+    binary: buf/bin/buf
+    go_package: github.com/bufbuild/buf/cmd/buf

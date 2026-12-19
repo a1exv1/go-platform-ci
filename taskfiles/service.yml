@@ -8,13 +8,13 @@ version: "3"
 # go.yml не включается отсюда: во вложенном include Task запускает задачи go.yml не в каталоге
 # сервиса (для git-адреса — в родительском каталоге, для локального пути — в taskfiles/).
 # Логика платформы — в CLI platform-ci той же версии, он ставится в ./.bin (задача ci-install-service).
-# Остальные инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
+# Инструменты — через platform-ci tool (манифест toolset/manifest.yaml, версии обновляет Renovate).
 
 vars:
-  GO_ARCH_LINT_VERSION: "v1.19.3" # renovate: datasource=go depName=github.com/fe3dback/go-arch-lint
-  BUF_VERSION: "v1.76.0" # renovate: datasource=go depName=github.com/bufbuild/buf
-  KO_VERSION: "v0.19.2" # renovate: datasource=go depName=github.com/google/ko
   KO_BASE_IMAGE: "gcr.io/distroless/static-debian13:nonroot" # renovate: datasource=docker depName=gcr.io/distroless/static-debian13
+  # Адрес вложений выпусков ci (задача ci-install-service): <адрес>/<тег>/<файл>. Перекрывается переменной
+  # PLATFORM_CI_RELEASES_URL — для теста и будущего зеркала выпусков.
+  PLATFORM_CI_RELEASES_URL: '{{default "https://github.com/a1exv1/go-platform-ci/releases/download" .PLATFORM_CI_RELEASES_URL}}'
 
 tasks:
   ci-install-service:
@@ -25,29 +25,76 @@ tasks:
     run: once
     silent: true
     vars:
-      # У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
-      CI_REF: '{{if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+      # Служебная PLATFORM_CI_INSTALL_REF (только для тестов) заменяет ref из ?ref= и включает ветку удалённого
+      # include при локальном. У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
+      CI_REMOTE: '{{if or .PLATFORM_CI_INSTALL_REF (not .TASKFILE_DIR)}}true{{end}}'
+      CI_REF: '{{if .PLATFORM_CI_INSTALL_REF}}{{.PLATFORM_CI_INSTALL_REF}}{{else if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+      # Тег выпуска решается здесь, а не в shell: в Go-регулярке $ — конец всей строки, перевод строки не пройдёт.
+      CI_TAG: '{{if regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" .CI_REF}}true{{end}}'
     status:
       # Локальный include и include без ref — всегда в cmds (без ref там ошибка).
-      - '{{if or .TASKFILE_DIR (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
+      - '{{if or (not .CI_REMOTE) (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
     cmds:
       - |
         set -eu
-        {{if not .TASKFILE_DIR}}
-        if [ -z {{shellQuote .CI_REF}} ]; then
+        {{if .CI_REMOTE}}
+        ref={{shellQuote .CI_REF}}
+        if [ -z "$ref" ]; then
           echo "ci-install-service: include общего Taskfile должен быть git-адресом с ?ref=vX.Y.Z, получено: "{{shellQuote .TASKFILE}} >&2
           exit 1
         fi
         {{end}}
         mkdir -p .bin
-        # Сборка во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
+        # Сборка и скачивание — во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
         tmp=$(mktemp -d "$PWD/.bin/.platform-ci-XXXXXX")
         trap 'rm -rf "$tmp"' EXIT
-        {{if .TASKFILE_DIR -}}
+        {{if not .CI_REMOTE -}}
         go build -C {{shellQuote .TASKFILE_DIR}}/.. -o "$tmp/platform-ci" ./cmd/platform-ci
         {{- else -}}
-        GOBIN="$tmp" go install github.com/a1exv1/go-platform-ci/cmd/platform-ci@{{.CI_REF}} || {
-          echo "ci-install-service: не удалось поставить platform-ci@"{{shellQuote .CI_REF}}" (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
+        os=$(uname -s | tr '[:upper:]' '[:lower:]')
+        arch=$(uname -m)
+        case $arch in
+          x86_64 | amd64) arch=amd64 ;;
+          aarch64 | arm64) arch=arm64 ;;
+        esac
+        case $os/$arch in
+          linux/amd64 | linux/arm64 | darwin/amd64 | darwin/arm64) reason= ;;
+          *) reason="нет бинарника для $os/$arch" ;;
+        esac
+        {{if not .CI_TAG}}reason="ссылка не тег выпуска"{{end}}
+        if [ -z "$reason" ]; then
+          # Выпуск ci неизменяемый, скачивание без токена. Любой сбой — ошибка, go install не вызывается.
+          name=platform-ci_${os}_${arch}
+          base={{shellQuote (trimSuffix "/" .PLATFORM_CI_RELEASES_URL)}}/$ref
+          # Повторы — только с --retry-all-errors: curl 8.14 (macOS) с одним --retry после 404 или отказа
+          # соединения возвращает код 0. С --retry-all-errors код верный, повторяется и 404 (около 6 с).
+          for f in checksums.txt "$name"; do
+            curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/$f" "$base/$f" || {
+              echo "ci-install-service: не удалось скачать $base/$f" >&2
+              exit 1
+            }
+          done
+          want=$(awk -v f="$name" '$2 == f || $2 == "*" f { n++; h = $1 } END { if (n == 1) print h }' "$tmp/checksums.txt")
+          if [ -z "$want" ]; then
+            echo "ci-install-service: в $base/checksums.txt нет ровно одной строки для $name" >&2
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            got=$(sha256sum "$tmp/$name" | awk '{ print $1 }')
+          else
+            got=$(shasum -a 256 "$tmp/$name" | awk '{ print $1 }')
+          fi
+          if [ "$got" != "$want" ]; then
+            echo "ci-install-service: sha256 $base/$name не совпадает: ожидался $want (checksums.txt), получен $got" >&2
+            exit 1
+          fi
+          chmod +x "$tmp/$name"
+          mv -f "$tmp/$name" .bin/platform-ci
+          exit 0
+        fi
+        echo "ci-install-service: platform-ci@$ref — go install ($reason)" >&2
+        GOBIN="$tmp" go install "github.com/a1exv1/go-platform-ci/cmd/platform-ci@$ref" || {
+          echo "ci-install-service: не удалось поставить platform-ci@$ref (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
           exit 1
         }
         {{- end}}
@@ -71,13 +118,15 @@ tasks:
 
   arch-lint:
     desc: Архитектурные правила из .go-arch-lint.yml (go-arch-lint check)
+    deps: [ci-install-service]
     cmds:
-      - go run github.com/fe3dback/go-arch-lint@{{.GO_ARCH_LINT_VERSION}} check --project-path .
+      - .bin/platform-ci tool run go-arch-lint -- check --project-path .
 
   proto-lint:
     desc: buf lint по buf.yaml
+    deps: [ci-install-service]
     cmds:
-      - go run github.com/bufbuild/buf/cmd/buf@{{.BUF_VERSION}} lint
+      - .bin/platform-ci tool run buf -- lint
 
   proto-breaking:
     desc: >-
@@ -87,7 +136,7 @@ tasks:
     deps: [ci-install-service]
     cmds:
       - >-
-        .bin/platform-ci proto-breaking --buf-version {{.BUF_VERSION}} --base {{shellQuote (default "main" .BASE)}}
+        .bin/platform-ci proto-breaking --base {{shellQuote (default "main" .BASE)}}
         {{if .BUF_AGAINST}}--against {{shellQuote .BUF_AGAINST}}{{end}}
 
   image:
@@ -101,7 +150,7 @@ tasks:
       PUSH: '{{default "false" .PUSH}}'
     cmds:
       - >-
-        .bin/platform-ci image --ko-version {{.KO_VERSION}} --base-image {{shellQuote .KO_BASE_IMAGE}}
+        .bin/platform-ci image --base-image {{shellQuote .KO_BASE_IMAGE}}
         --buildinfo-package {{shellQuote .BUILDINFO_PACKAGE}} --push={{shellQuote .PUSH}}
         {{if .MAIN_PACKAGE}}--main {{shellQuote .MAIN_PACKAGE}}{{end}}
         {{if .VERSION}}--version {{shellQuote .VERSION}}{{end}} {{if .COMMIT}}--commit {{shellQuote .COMMIT}}{{end}}
@@ -114,4 +163,4 @@ tasks:
       CI_REGISTRY_PASSWORD; пароль только через stdin. Нужен перед image с PUSH=true
     deps: [ci-install-service]
     cmds:
-      - .bin/platform-ci registry-login --ko-version {{.KO_VERSION}}
+      - .bin/platform-ci registry-login

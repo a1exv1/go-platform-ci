@@ -32,6 +32,11 @@ jobs:
       dispatch-workflow: ci.yml
       second-ci-url: https://gitlab.com/a1exv1/go-platform-ci
       skip-second-ci: ${{ inputs.skip-second-ci }}
+      # Бинарники platform-ci (dist) — вложения выпуска. Go закреплён точно: dist требует
+      # DIST_GO_VERSION корневого Taskfile, а release-assets в ci.yml пересобирает dist тем же Go
+      # (равенство трёх литералов проверяет internal/workflows).
+      assets-task: dist
+      go-version: "1.27.5" # renovate: datasource=golang-version depName=golang
 
   # Тег выпуска — в зеркало на gitlab.com и сверка SHA на обоих хостингах. Неудача не откатывает тег
   # на GitHub: повтор вручную — task mirror-push REF=refs/tags/vX.Y.Z (README, «Выпуск ci с зеркалом»).

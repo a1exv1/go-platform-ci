@@ -16,7 +16,7 @@ import (
 	"github.com/a1exv1/go-platform-ci/internal/image"
 )
 
-// runTool запускает инструмент (go run <пакет>@<версия> …) с дополнительным окружением; stdout
+// runTool запускает инструмент (команду из toolCommand) с дополнительным окружением; stdout
 // возвращается и одновременно печатается, stderr идёт как есть. Подменяется в тестах.
 var runTool = func(ctx context.Context, env []string, stdout, stderr io.Writer, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // инструмент и аргументы задаёт platform-ci, не оболочка
@@ -55,15 +55,10 @@ func runImage(ctx context.Context, args []string, env Env) int {
 	fs.StringVar(&o.Name, "name", "", "имя образа: на GitHub — после ghcr.io/<owner>/, на GitLab — после CI_REGISTRY_IMAGE/")
 	fs.BoolVar(&o.Push, "push", false, "опубликовать (иначе — загрузить в локальный Docker)")
 	fs.StringVar(&o.BaseImage, "base-image", "gcr.io/distroless/static-debian13:nonroot", "базовый образ")
-	koVersion := fs.String("ko-version", "", "версия ko для go run (обязательно)")
 	koArgs := fs.String("ko-args", "", "дополнительные аргументы ko build через пробел")
 	envFile := fs.String("env", ciout.Dir+"/image.env", "куда записать image.env")
 	summary := fs.String("summary", ciout.Dir+"/summary/image.md", "куда записать сводку Markdown")
 	if !parse(fs, args, env.Stderr) {
-		return 2
-	}
-	if *koVersion == "" {
-		fail(env, cmd, "укажите --ko-version")
 		return 2
 	}
 	if err := ciout.Remove(*envFile, *summary); err != nil {
@@ -76,13 +71,18 @@ func runImage(ctx context.Context, args []string, env Env) int {
 		fail(env, cmd, "%v", err)
 		return 2
 	}
+	ko, err := toolCommand(ctx, env, "ko")
+	if err != nil {
+		fail(env, cmd, "%v", err)
+		return toolExitCode(err)
+	}
 	koYAML := filepath.Join(".bin", "ko.yaml")
 	if err := ciout.WriteFile(koYAML, b.KoYAML); err != nil {
 		fail(env, cmd, "ko.yaml не записан: %v", err)
 		return 2
 	}
 	toolEnv := append([]string{"KO_CONFIG_PATH=" + koYAML}, b.Env...)
-	out, err := runTool(ctx, toolEnv, env.Stdout, env.Stderr, "go", append([]string{"run", "github.com/google/ko@" + *koVersion}, b.Args...)...)
+	out, err := runTool(ctx, toolEnv, env.Stdout, env.Stderr, ko[0], append(ko[1:], b.Args...)...)
 	if err != nil {
 		fail(env, cmd, "ko build не удался: %v", err)
 		return 1

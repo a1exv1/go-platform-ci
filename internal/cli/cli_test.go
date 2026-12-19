@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,5 +50,23 @@ func TestEnvCommand(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	if code != 0 || len(lines) != 9 || lines[0] != "PLATFORM_CI_HOST=gitlab" || lines[4] != "PLATFORM_CI_TAG=v1.0.0" {
 		t.Fatalf("код %d, вывод %q", code, stdout)
+	}
+}
+
+// TestVersionLdflags — версия выпуска приходит из -ldflags -X и печатается подкомандой version.
+func TestVersionLdflags(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "platform-ci")
+	build := exec.Command("go", "build", "-o", bin,
+		"-ldflags", "-X github.com/a1exv1/go-platform-ci/internal/cli.version=v9.9.9",
+		"github.com/a1exv1/go-platform-ci/cmd/platform-ci")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	out, err := exec.Command(bin, "version").Output()
+	if err != nil {
+		t.Fatalf("version: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "v9.9.9" {
+		t.Fatalf("version = %q, want v9.9.9", got)
 	}
 }

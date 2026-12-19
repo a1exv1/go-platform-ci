@@ -34,13 +34,8 @@ func runProtoBreaking(ctx context.Context, args []string, env Env) int {
 	fs := newFlags(cmd, env.Stderr)
 	against := fs.String("against", "", "значение --against buf breaking; перекрывает всё")
 	base := fs.String("base", "main", "ветка для сравнения вне CI")
-	bufVersion := fs.String("buf-version", "", "версия buf для go run (обязательно)")
 	summary := fs.String("summary", ciout.Dir+"/summary/proto-breaking.md", "куда записать сводку при пропуске")
 	if !parse(fs, args, env.Stderr) {
-		return 2
-	}
-	if *bufVersion == "" {
-		fail(env, cmd, "укажите --buf-version")
 		return 2
 	}
 	if err := ciout.Remove(*summary); err != nil {
@@ -59,7 +54,12 @@ func runProtoBreaking(ctx context.Context, args []string, env Env) int {
 		}
 		return writeSummary(env, cmd, *summary, "### proto-breaking: пропущено\n\n"+skip+".\n")
 	}
-	if _, err := runTool(ctx, nil, env.Stdout, env.Stderr, "go", "run", "github.com/bufbuild/buf/cmd/buf@"+*bufVersion, "breaking", "--against", a); err != nil {
+	buf, err := toolCommand(ctx, env, "buf")
+	if err != nil {
+		fail(env, cmd, "%v", err)
+		return toolExitCode(err)
+	}
+	if _, err := runTool(ctx, nil, env.Stdout, env.Stderr, buf[0], append(buf[1:], "breaking", "--against", a)...); err != nil {
 		fail(env, cmd, "buf breaking против %s: %v", a, err)
 		return 1
 	}

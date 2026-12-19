@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -92,11 +93,20 @@ func TestGitLabCreateRelease(t *testing.T) {
 				w.WriteHeader(http.StatusCreated)
 				_, _ = io.WriteString(w, `{"_links":{"self":"https://gitlab.com/a1exv1/go-platform-ci/-/releases/v1.2.3"}}`)
 			})
-			u, err := g.CreateRelease(context.Background(), "v1.2.3", "abc", "notes")
+			u, err := g.CreateRelease(context.Background(), "v1.2.3", "abc", "notes", nil)
 			if err != nil || u != "https://gitlab.com/a1exv1/go-platform-ci/-/releases/v1.2.3" {
 				t.Fatalf("%q %v", u, err)
 			}
 		})
+	}
+}
+
+func TestCreateReleaseAssetsUnsupported(t *testing.T) {
+	requests := 0
+	g := glServer(t, "PRIVATE-TOKEN", func(http.ResponseWriter, *http.Request) { requests++ })
+	_, err := g.CreateRelease(context.Background(), "v1.2.3", "abc", "notes", []Asset{{Name: "a", Path: "a"}})
+	if !errors.Is(err, ErrAssetsUnsupported) || requests != 0 {
+		t.Fatalf("ошибка %v, запросов %d", err, requests)
 	}
 }
 
@@ -106,7 +116,7 @@ func TestGitLabErrorsHideToken(t *testing.T) {
 			w.WriteHeader(code)
 			_, _ = io.WriteString(w, `{"message":"bad: `+r.Header.Get("PRIVATE-TOKEN")+`"}`)
 		})
-		_, err := g.CreateRelease(context.Background(), "v1.0.0", "abc", "n")
+		_, err := g.CreateRelease(context.Background(), "v1.0.0", "abc", "n", nil)
 		if err == nil || strings.Contains(err.Error(), glToken) || !strings.Contains(err.Error(), "HTTP ") {
 			t.Fatalf("HTTP %d: %v", code, err)
 		}

@@ -75,6 +75,12 @@ on:
           «Адаптер GitLab в этой версии не проверен.»
         type: boolean
         default: false
+      assets-task:
+        description: >-
+          Задача Taskfile, которая собирает вложения выпуска в dist/ (вызывается с VERSION, без токена
+          в окружении); dist/ публикуется вместе с Release (пусто — выпуск без вложений)
+        type: string
+        default: ""
       trusted-hosts:
         description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
         type: string
@@ -144,6 +150,14 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
+      # Вложения выпуска собирает задача assets-task в dist/ до создания тега. Токена в окружении шага
+      # нет: сборка не получает прав на запись, а release-publish сверяет dist/checksums.txt перед публикацией.
+      - name: task assets-task
+        if: inputs.assets-task != ''
+        env:
+          VERSION: ${{ inputs.version }}
+          ASSETS_TASK: ${{ inputs.assets-task }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" "$ASSETS_TASK" VERSION="$VERSION"
       # Повторная проверка тегов и CHANGELOG под concurrency (параллельный выпуск мог создать тег),
       # Release с тегом на проверенном коммите и контроль, что тег указывает на него.
       - name: task release-publish
@@ -151,7 +165,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           SECOND_CI_SKIPPED: ${{ inputs.skip-second-ci && inputs.second-ci-url != '' }}
-        run: task --trusted-hosts "$TRUSTED_HOSTS" release-publish VERSION="$VERSION" SECOND_CI_SKIPPED="$SECOND_CI_SKIPPED"
+          # Каталог вложений — только если их собрал шаг assets-task; пусто — выпуск без вложений.
+          ASSETS_DIR: ${{ inputs.assets-task != '' && 'dist' || '' }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" release-publish VERSION="$VERSION" SECOND_CI_SKIPPED="$SECOND_CI_SKIPPED" ASSETS_DIR="$ASSETS_DIR"
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles('.ci-out/summary/release.md') != '' }}
         run: cat .ci-out/summary/release.md >>"$GITHUB_STEP_SUMMARY"

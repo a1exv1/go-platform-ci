@@ -4,9 +4,9 @@
 
 Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub и компоненты GitLab только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, а проекты на GitLab подключают компоненты из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` ([подключение](#подключение-на-gitlab)).
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.4.2`) или, на GitLab, ссылка компонента (`component: …@v0.4.2`), include Taskfile (`?ref=v0.4.2`) и пресет Renovate (`#v0.4.2`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.5.0`) или, на GitLab, ссылка компонента (`component: …@v0.5.0`), include Taskfile (`?ref=v0.5.0`) и пресет Renovate (`#v0.5.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
-Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
+Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), готовые бинарники инструментов и `platform-ci` из выпуска (v0.5) — в [ADR 0006](docs/adr/0006-platform-ci-release-binaries.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
 | Каталог | Что внутри |
 |---|---|
@@ -15,11 +15,13 @@
 | `.gitlab-ci.yml` | пайплайн зеркала на gitlab.com: самопроверка компонентов на фикстурах и релиз каталога по тегу (выполняется только в зеркале) |
 | `taskfiles/` | `go.yml` — общие задачи Go; `service.yml` — задачи сервиса |
 | `cmd/platform-ci/`, `internal/` | CLI `platform-ci` (Go-модуль в корне репозитория) |
+| `toolset/` | манифест инструментов (`manifest.yaml`) и установщик бинарников, встроенные в CLI (`embed.go`): скачивание с проверкой sha256, подкоманда `platform-ci tool` |
 | `golangci/` | эталон golangci-lint в двух слоях (`hygiene.yml`, `golden-path.yml`), встроенный в CLI (`embed.go`) |
 | `renovate/` | пресеты `default`, `library`, `service`, `template` |
 | `internal/fixtures/` | интеграционные тесты taskfiles на фикстурах и пресетов Renovate |
 | `internal/workflows/` | тест тонкости адаптера, статический контрактный тест двух адаптеров, проверки workflows и компонентов |
 | `internal/contract/`, `internal/mirror/`, `internal/cmd/mirror/` | сверка `.ci-out/` с эталоном `tests/ci-out.golden`; отправка в зеркало и сверка тега |
+| `.platform-tools.yaml` | дополнение манифеста инструментов самого `ci` (actionlint) |
 | `tests/` | фикстуры: библиотека `go-library` и сервис `go-service` |
 
 ## Подключение библиотеки
@@ -44,7 +46,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.4.2
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.5.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -69,7 +71,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.2
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.5.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -88,15 +90,15 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.2
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.5.0
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
 ```
 
-`?ref=` — только тег. SHA не подходит: Task клонирует ref с `depth=1`, и коммит по SHA не находится (проверено, ADR 0002). Include обязан быть git-адресом с `?ref=`: из него задача `ci-install` берёт версию CLI `platform-ci` и ставит её в `.bin/` (`go install …/cmd/platform-ci@<ref>`). Версия в `?ref=` должна совпадать с версией вызова workflow — это проверяет задача `version-check`.
+`?ref=` — только тег. SHA не подходит: Task клонирует ref с `depth=1`, и коммит по SHA не находится (проверено, ADR 0002). Include обязан быть git-адресом с `?ref=`: из него задача `ci-install` берёт версию CLI `platform-ci` и ставит её в `.bin/` (бинарник из выпуска `ci` того же тега, см. [Инструменты и `platform-ci`](#инструменты-и-platform-ci)). Версия в `?ref=` должна совпадать с версией вызова workflow — это проверяет задача `version-check`.
 
-Для CLI нужен Go 1.26 или новее: он собирается из исходников той же версии `ci`.
+Go для установки CLI не нужен: `platform-ci` скачивается готовым бинарником. Go нужен задачам, которые собирают и тестируют ваш код, и ссылке не на тег (там `go install`, Go 1.26 или новее).
 
 ### `.golangci.local.yml`
 
@@ -149,7 +151,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.4.2"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.5.0"]
 }
 ```
 
@@ -167,9 +169,9 @@ linters:
 .go/
 ```
 
-`.bin/` — `platform-ci`, golangci-lint и служебные файлы, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile, `.go/` — кеш модулей и сборки Go в компонентах GitLab (`GOMODCACHE`, `GOCACHE` в каталоге проекта; задачи его не видят). Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
+`.bin/` — `platform-ci`, golangci-lint и каталог инструментов `.bin/tools`, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile, `.go/` — кеш модулей и сборки Go в компонентах GitLab (`GOMODCACHE`, `GOCACHE` в каталоге проекта; задачи его не видят). Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
 
-Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт общий Taskfile.
+Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт манифест `ci` (при необходимости — `.platform-tools.yaml`, см. [Инструменты и `platform-ci`](#инструменты-и-platform-ci)).
 
 ## Подключение сервиса
 
@@ -196,7 +198,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.4.2
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.5.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -220,7 +222,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.2
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.5.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -236,10 +238,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.2
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.5.0
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.4.2
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.5.0
     flatten: true
 
 tasks: {}
@@ -261,7 +263,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.4.2
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.5.0
     permissions:
       contents: read
 ```
@@ -276,7 +278,7 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.4.2"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.5.0"]
   }
   ```
 
@@ -302,14 +304,14 @@ workflow:
     - when: always
 
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.4.2
+  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.5.0
 ```
 
 Сервис — вместо `go-library` (проверки библиотеки он уже включает):
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.4.2
+  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.5.0
     inputs:
       main-package: ./cmd/app
 ```
@@ -318,8 +320,8 @@ include:
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.4.2
-  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.4.2
+  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.5.0
+  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.5.0
 ```
 
 Правила подключения:
@@ -347,7 +349,7 @@ include:
 
 - Раннер `linux/amd64`. Task ставится из архива релиза с проверкой sha256 для `linux_amd64`; на другой архитектуре задача падает на проверке хеша (строка `uname -m` в журнале называет архитектуру).
 - **Privileged-раннер** нужен двум задачам: `ko-image` (сборка без публикации грузит образ в Docker) и `integration` (testcontainers). Обе подключают сервис `docker:dind` (образ закреплён, TLS выключен) и требуют раннер с доступом к сервису по сети. Остальным задачам, в том числе публикации образа, Docker не нужен.
-- Исходящий доступ: `github.com` (удалённый Taskfile по `?ref=`, архив Task, `go install` CLI), `proxy.golang.org`, `sum.golang.org`.
+- Исходящий доступ: `github.com` и CDN вложений выпусков (удалённый Taskfile по `?ref=`, архив Task, бинарники `platform-ci` и инструментов), `proxy.golang.org`, `sum.golang.org` (модули проекта и `govulncheck` через `go run`).
 - Кеш модулей и сборки — `.go/` в каталоге проекта, у каждой задачи свой: ключ — только имя задачи (`$CI_JOB_NAME_SLUG`; у матрицы `test` в нём версия Go, например `library-test---1-27-5`), общего кеша между задачами нет. Пишет кеш (`pull-push`) только пайплайн ветки по умолчанию, в MR, других ветках и тегах задачи его только читают (`pull`). Задача с токеном на запись (выпуск, публикация, открытие PR/MR) кеш не читает и не пишет; `upgrade` — тоже без кеша. Каталог добавляется в `.gitignore` вместе с `.ci-out/` (см. [`.gitignore`](#gitignore)).
 - Ключ без `go.sum` — осознанно: у GitLab нет запасных ключей по префиксу (на GitHub ключ с `go.sum` и `restore-keys`), и MR, меняющий `go.sum` (Renovate), всегда начинался бы с холодного кеша.
 - Кеш накапливает старые версии модулей; сброс — кнопка **Clear runner caches** (Build → Pipelines).
@@ -396,6 +398,7 @@ include:
 | `release` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
 | `release` | `second-ci-url` | github | служебный вход, только выпуск самого ci (второй репозиторий CI) |
 | `release` | `skip-second-ci` | github | служебный вход, только выпуск самого ci (второй репозиторий CI) |
+| `release` | `assets-task` | github | вложения выпуска (бинарники) публикуются только на GitHub Releases: forge GitLab с вложениями возвращает ошибку, бинарники platform-ci берутся только с GitHub. Снять, когда появится первый проект на GitLab с бинарниками: пакетный реестр, релиз со ссылками и вход assets-task в templates/release.yml |
 | `platform-upgrade` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
 | `platform-upgrade` | `stage` | gitlab | стадии — понятие GitLab; в GitHub порядок задан needs |
 
@@ -406,7 +409,7 @@ include:
 - При первом запуске (и после каждого изменения удалённого файла, например при смене `?ref=`) Task спрашивает, доверять ли удалённому Taskfile. Ответ «нет» завершает `task` с кодом 104.
 - Чтобы не отвечать на вопрос, доверие можно дать хосту: `task --trusted-hosts github.com lint`. Так делают workflows `ci`. Флаг `--yes` шире (соглашается на любые вопросы), поэтому в CI не используется.
 - Скачанные Taskfile кешируются в `.task/` в корне репозитория. Без сети: `task --offline lint` берёт их из кеша.
-- Эталон golangci-lint встроен в CLI `platform-ci`. После первой установки (`.bin/platform-ci` и `.bin/golangci-lint`) `task --offline lint` работает без сети, в том числе с `GOPROXY=off`. Первая установка CLI — `go install` с `proxy.golang.org`, около 5–7 секунд (замеры — ADR 0003).
+- Эталон golangci-lint встроен в CLI `platform-ci`. После первой установки (`.bin/platform-ci` и `.bin/golangci-lint`) `task --offline lint` работает без сети, в том числе с `GOPROXY=off`. Первая установка CLI и инструментов — скачивание с github.com (`go install` — только для ссылки не на тег). Инструмент `govulncheck` собирается `go run` и в офлайн-режиме нужен в кеше Go.
 
 ## Установка `task`
 
@@ -476,20 +479,21 @@ testcontainers запускает служебный контейнер ryuk, к
 
 ## CLI `platform-ci`
 
-Ставится в `.bin/` задачами `ci-install` и `ci-install-service`. Коды выхода: 0 — успех, 1 — найдено расхождение или проблема, 2 — неверные аргументы или входные файлы. Сообщения — с префиксом `<подкоманда>: `; на GitHub ошибка ещё и печатается аннотацией `::error`. Флаги каждой подкоманды — `platform-ci <подкоманда> -h`.
+Ставится в `.bin/` задачами `ci-install` и `ci-install-service` (готовый бинарник выпуска `ci`). Коды выхода: 0 — успех, 1 — найдено расхождение или проблема, 2 — неверные аргументы или входные файлы. Сообщения — с префиксом `<подкоманда>: `; на GitHub ошибка ещё и печатается аннотацией `::error`. Флаги каждой подкоманды — `platform-ci <подкоманда> -h`.
 
 | Подкоманда | Что делает |
 |---|---|
 | `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` |
 | `version-check` | сверяет версию вызванного адаптера CI с `?ref=` include общих Taskfile; ссылка — `job.workflow_ref` GitHub или ссылка компонента GitLab (`<сервер>/<путь>/<компонент>@<тег, SHA или ветка>`) |
 | `release-check` | проверка перед выпуском: ветка не ушла вперёд, CHANGELOG, теги (`git ls-remote`), запуск CI на коммите, модуль в `proxy.golang.org` по SHA (вне CI — `HEAD` рабочей копии) |
-| `release-publish` | повторная проверка тегов и CHANGELOG, тег и релиз через API хостинга, контроль, что тег указывает на проверенный коммит; `--dry-run` — только показать |
+| `release-publish` | повторная проверка тегов и CHANGELOG, тег и релиз через API хостинга, контроль, что тег указывает на проверенный коммит; `--dry-run` — только показать; `--assets-dir` — вложения выпуска (GitHub: черновик, загрузка, публикация; на GitLab — ошибка) |
 | `release-notes` | текст раздела версии из CHANGELOG |
 | `platform-upgrade` | версия шаблона в `.platform.yaml` против наибольшего тега `vX.Y.Z` шаблона |
 | `test-report` | сводка Markdown и Cobertura по JUnit и профилю покрытия; строка `total:` |
 | `image` | сборка образа ko: версия, репозиторий, метки OCI, `image.env` |
 | `registry-login` | вход во встроенный реестр GitLab через `ko login`: `CI_REGISTRY`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`; пароль только через stdin, из вывода вычищается |
 | `proto-breaking` | `buf breaking` против целевой ветки PR/MR (вне CI — локальной ветки) |
+| `tool` | инструменты из манифеста: `run`, `install`, `path`, `list` ([Инструменты и `platform-ci`](#инструменты-и-platform-ci)) |
 | `env` | окружение CI строками `KEY=value` |
 | `version` | версия `platform-ci` |
 
@@ -509,6 +513,45 @@ testcontainers запускает служебный контейнер ryuk, к
 
 Операции хостинга (статус CI на коммите, создание релиза) — в `internal/forge`: REST API на стандартной библиотеке, тайм-аут 30 секунд, токен в сообщения об ошибках не попадает. Адрес API — `GITHUB_API_URL` (или флаг `--api-url`), токен — `GH_TOKEN`, затем `GITHUB_TOKEN`. Реализация GitLab: адрес API — `CI_API_V4_URL` (или `--api-url`), токен — `GITLAB_TOKEN` (`PRIVATE-TOKEN`), иначе `CI_JOB_TOKEN`; статус CI публичного проекта читается без токена. Теги и SHA веток читаются `git ls-remote`; в CI токен хостинга передаётся git через `GIT_CONFIG_*`, только если адрес на том же хосте.
 
+## Инструменты и `platform-ci`
+
+Все инструменты и сам `platform-ci` ставятся готовыми бинарниками: компиляции в задачах CI нет. Платформы — `linux/amd64`, `linux/arm64`, `darwin/arm64`, `darwin/amd64`; на других инструменты идут через `go run`, `platform-ci` — через `go install`, с записью в логе. Решение о доверии — [ADR 0006](docs/adr/0006-platform-ci-release-binaries.md).
+
+**Порядок самозагрузки:** Task (адаптер) → `platform-ci` (задачи `ci-install`, `ci-install-service`) → инструменты (`platform-ci tool`, по требованию первой задачи, которой они нужны).
+
+**`platform-ci`** берётся из выпуска `ci` того же тега, что `?ref=`: `checksums.txt` и `platform-ci_<os>_<arch>` скачиваются из выпуска, бинарник сверяется с файлом. Выпуск неизменяемый, но хеш закрепить заранее нельзя (бинарник собирается из коммита с тегом), поэтому проверка защищает от повреждения, а не от подмены при выпуске; ссылка не тег (ветка, SHA) — `go install` с записью в логе. Скачивание без токена, до трёх повторов `curl`. Любой сбой скачивания или несовпадение суммы — ошибка, молчаливого перехода на `go install` для тега нет.
+
+**Инструменты** описаны в манифесте `toolset/manifest.yaml` (встроен в `platform-ci` той же версии, сеть для чтения не нужна): gotestsum, golangci-lint, go-arch-lint, buf, ko и govulncheck (только из исходников — у него нет выпусков с вложениями). У каждого закреплены версия и sha256 **файла сумм** выпуска; версию и хеш обновляет Renovate одним изменением. Порядок проверки: файл сумм сверяется с закреплённым хешем, затем архив своей платформы — по строке этого файла. Бинарники лежат в `.bin/tools/<имя>/<версия>/` (каталог — `--dir` или `PLATFORM_CI_TOOLS_DIR`), в `PATH` не попадают; повторный вызов идёт без сети, поэтому `task --offline lint` работает после первой установки.
+
+```sh
+.bin/platform-ci tool list                       # итоговый манифест: источник, способ для платформы, установлен ли
+.bin/platform-ci tool install                    # предзагрузка всех бинарников (или перечисленных)
+.bin/platform-ci tool path golangci-lint         # поставить и напечатать путь
+.bin/platform-ci tool run gotestsum -- --version # поставить и запустить вместо себя (код выхода и сигналы — инструмента)
+```
+
+Коды выхода: 0 — успех (`run` — код инструмента), 1 — скачивание не удалось, хеш не совпал, вложения нет в файле сумм, `path` для инструмента только из исходников, 2 — неверные аргументы, неизвестный инструмент, ошибка манифеста или дополнения. Если github.com недоступен, ошибка называет файл, адрес и ответ сервера.
+
+**`.platform-tools.yaml`** в каталоге модуля (рядом с `Taskfile.yml`) дополняет или перекрывает манифест. Формат — как у `toolset/manifest.yaml`, поля `name`, `version`, `go_package` обязательны, для бинарника ещё `repo`, `checksums_sha256`, `checksums`, `asset`, `binary` (необязательны `format`, `os`, `arch`, `platforms`). Строка `checksums_sha256` стоит сразу за строкой `version` с маркером `# renovate-pair: datasource=github-release-attachments depName=<owner>/<repo>`: так Renovate обновляет пару. Запись с новым `name` добавляется, запись с существующим `name` заменяет встроенную целиком (поля не сливаются), удалить встроенный инструмент нельзя. Пример:
+
+```yaml
+tools:
+  - name: gotestsum
+    repo: gotestyourself/gotestsum
+    version: v1.13.0 # renovate-pair: datasource=github-release-attachments depName=gotestyourself/gotestsum
+    checksums_sha256: 458ffc57425448884ed0bd9b5cb397a5fc95d7290b2cd379378916ebb36f8c72
+    checksums: gotestsum-{{.Version}}-checksums.txt
+    asset: gotestsum_{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    binary: gotestsum
+    go_package: gotest.tools/gotestsum
+```
+
+Для отладки `tool run --version V <имя>` запускает ту же версию через `go run` (хеша нет, строка в логе называет причину). Постоянное перекрытие версии — только записью в `.platform-tools.yaml`.
+
+**Требование к сети:** исходящий доступ к `github.com` и CDN вложений выпусков (раньше хватало `proxy.golang.org`). Режима «только из исходников» нет.
+
+**Требование к окружению:** `ci-install` по тегу вызывает `curl` и `sha256sum` (или `shasum`), поэтому они нужны на машине разработчика и в образе CI. Образы `golang:` на Debian (их используют компоненты платформы) и раннеры GitHub их содержат. В `golang:*-alpine` `curl` нет: в собственных задачах на таком образе его нужно поставить (`apk add curl`). Зеркало выпусков — будущая работа: точка подключения — переменная `PLATFORM_CI_RELEASES_URL` у `ci-install` (адрес вложений выпусков `ci`).
+
 ## Задачи Taskfile
 
 ### `taskfiles/go.yml`
@@ -516,52 +559,51 @@ testcontainers запускает служебный контейнер ryuk, к
 | Задача | Что делает |
 |---|---|
 | `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`: текст в stdout, `.ci-out/lint.sarif` и `.ci-out/lint.codeclimate.json` за один запуск; `LINT_ARGS` дописываются к команде |
-| `lint-install` | ставит golangci-lint `GOLANGCI_LINT_VERSION` в `./.bin` официальным скриптом `install.sh` из тега той же версии (пропускается, если нужная версия уже стоит) |
+| `lint-install` | `platform-ci tool install golangci-lint` (версия и хеш — манифест), затем жёсткая ссылка (при неудаче — копия) `./.bin/golangci-lint`: путь постоянный, на нём ключ кеша golangci-lint в адаптерах |
 | `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` (`platform-ci lint-config`, без сети) |
-| `ci-install` | ставит `platform-ci` в `./.bin`: при удалённом include — `go install` версии из `?ref=`, при локальном — `go build` из рабочей копии; один раз за запуск `task`, запись атомарная |
+| `ci-install` | ставит `platform-ci` в `./.bin`: при удалённом include и `?ref=` вида `vX.Y.Z` — бинарник из выпуска `ci` того же тега (`checksums.txt` и `platform-ci_<os>_<arch>`, сверка sha256; любой сбой — ошибка, `go install` не вызывается); ссылка не тег или платформа вне `linux`/`darwin` × `amd64`/`arm64` — `go install` с записью в логе; при локальном include — `go build` из рабочей копии; один раз за запуск `task`, запись атомарная |
 | `version-check` | `platform-ci version-check`: версия вызванного адаптера CI = `?ref=` include общих Taskfile; переменные `WORKFLOW_REF`, `WORKFLOW_SHA` (обязательны), `ALLOWED_REPOS` (по умолчанию `CI_REPOS` — адреса `ci` на GitHub и в зеркале GitLab) |
 | `release-check` | `platform-ci release-check`: ветка `BRANCH` на сервере не ушла вперёд, CHANGELOG, теги (`git ls-remote`), последний запуск `CI_WORKFLOW` на коммите успешен, модуль в `proxy.golang.org` по SHA; переменные `VERSION` (обязательна), `BRANCH` (`main`), `CI_WORKFLOW` (пусто — без проверки CI), `SHA`, `REPO_URL`, `TAGS_FILE`, `RELEASE_PROXY_CHECK` |
-| `release-publish` | `platform-ci release-publish`: тег и релиз на хостинге, `.ci-out/summary/release.md`; переменные `VERSION` (обязательна), `DRY_RUN`, `SHA`, `REPO_URL` |
+| `release-publish` | `platform-ci release-publish`: тег и релиз на хостинге, `.ci-out/summary/release.md`; переменные `VERSION` (обязательна), `DRY_RUN`, `SHA`, `REPO_URL`, `SECOND_CI_SKIPPED`, `ASSETS_DIR` |
 | `release-notes` | `platform-ci release-notes`: текст раздела версии из `CHANGELOG.md` в stdout; переменная `VERSION` |
-| `test` | юнит-тесты с `-race` через gotestsum: `.ci-out/junit.xml`, `coverage.out`, `coverage.xml`, `summary/test.md` и строка `total:`; отчёт пишется и при падении тестов, код выхода тестов сохраняется |
+| `test` | юнит-тесты с `-race` через gotestsum (`platform-ci tool run`): `.ci-out/junit.xml`, `coverage.out`, `coverage.xml`, `summary/test.md` и строка `total:`; отчёт пишется и при падении тестов, код выхода тестов сохраняется |
 | `test-integration` | интеграционные тесты (`-tags integration`, файлы `*_integration_test.go`): `.ci-out/junit-integration.xml`, `summary/test-integration.md`; без таких файлов — успешно, Go не нужен |
 | `cover` | покрытие по функциям (нужен `.ci-out/coverage.out` от `test`) |
-| `vuln` | govulncheck по модулю (и по `tools/go.mod`, если есть); код 3 при находке |
+| `vuln` | govulncheck (из исходников, `go run`) по модулю (и по `tools/go.mod`, если есть); код 3 при находке |
 | `tidy` | `go mod tidy` (и в `tools/`, если есть) |
 | `tidy-check` | `go mod tidy -diff`: падает, если tidy что-то меняет |
 | `generate-check` | `go generate ./...`, затем падает, если изменились отслеживаемые файлы или появились новые |
 | `deps-outdated` | какие зависимости можно обновить (`go list -m -u all`) |
 | `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go` — и пишет `.ci-out/integration.env`; код всегда 0 |
 
-| Переменная | Значение в v0.4.2 | Назначение |
+| Переменная | Значение по умолчанию | Назначение |
 |---|---|---|
-| `GOTESTSUM_VERSION` | `v1.13.0` | версия gotestsum |
-| `GOVULNCHECK_VERSION` | `v1.11.0` | версия govulncheck |
-| `GOLANGCI_LINT_VERSION` | `v2.16.0` | версия golangci-lint |
 | `LINT_ARGS` | пусто | дополнительные аргументы golangci-lint, например `task lint LINT_ARGS=--fix` |
 | `PLATFORM_MODULE_PREFIX` | `github.com/a1exv1/go-platform-` | префикс путей модулей платформы: им нельзя отключать правила эталона |
 | `GOIMPORTS_LOCAL_PREFIX` | пусто | `goimports.local-prefixes`; пусто — `github.com/a1exv1/go-platform` для модуля платформы, иначе путь модуля |
 | `RELEASE_PROXY_CHECK` | `true` | `false` — не проверять модуль в `proxy.golang.org` (приватные репозитории) |
 | `TEST_TITLE` | `test` | заголовок `summary/test.md`, например `test, Go 1.27.5` |
+| `SECOND_CI_SKIPPED` | `false` | для `release-publish` самого `ci`: `true` — дописать в Release «Адаптер GitLab в этой версии не проверен.» |
+| `ASSETS_DIR` | пусто | для `release-publish`: каталог вложений выпуска — все обычные файлы и обязательный `checksums.txt`, покрывающий остальные; пусто — выпуск без вложений. Только GitHub |
+| `PLATFORM_CI_RELEASES_URL` | `https://github.com/a1exv1/go-platform-ci/releases/download` | адрес вложений выпусков `ci` для `ci-install`: `<адрес>/<тег>/<файл>`. Нужен тесту и остаётся точкой для будущего зеркала выпусков |
+| `PLATFORM_CI_INSTALL_REF` | пусто | служебная, только для тестов: ссылка для `ci-install` вместо `?ref=` |
 
-Задачи выполняются с `GOTOOLCHAIN=local`. Инструменты запускаются как `go run <пакет>@<версия>`; версии поднимает Renovate в `ci`, потребитель получает их с новой версией `ci`. Переменные передаются в командной строке: `task lint GOIMPORTS_LOCAL_PREFIX=example.com`.
+Задачи выполняются с `GOTOOLCHAIN=local`. Инструменты запускаются через `platform-ci tool run` из готовых бинарников (исключение — govulncheck: `go run`, у него нет выпусков с вложениями); версии и хеши лежат в манифесте `ci`, их поднимает Renovate, потребитель получает их с новой версией `ci`. Переменных вида `*_VERSION` для инструментов нет: версию меняет запись в `.platform-tools.yaml` ([Инструменты и `platform-ci`](#инструменты-и-platform-ci)). Переменные передаются в командной строке: `task lint GOIMPORTS_LOCAL_PREFIX=example.com`.
 
 ### `taskfiles/service.yml`
 
 | Задача | Что делает |
 |---|---|
-| `arch-lint` | `go-arch-lint check` по `.go-arch-lint.yml` |
-| `proto-lint` | `buf lint` по `buf.yaml` |
+| `arch-lint` | `go-arch-lint check` (`platform-ci tool run`) по `.go-arch-lint.yml` |
+| `proto-lint` | `buf lint` (`platform-ci tool run`) по `buf.yaml` |
 | `proto-breaking` | `platform-ci proto-breaking`: `buf breaking` в PR/MR — против целевой ветки (`origin/<ветка>`, нужна история), вне CI — против локальной ветки `BASE`; `BUF_AGAINST` перекрывает всё. Нет `.proto` в базе или CI не в PR/MR — пропуск со сводкой |
 | `image` | `platform-ci image`: образ ko главного пакета, `.ci-out/image.env` и `summary/image.md`; последняя строка stdout ko — ссылка на образ |
 | `platform-upgrade` | `platform-ci platform-upgrade`: версия шаблона в `.platform.yaml` против наибольшего тега `vX.Y.Z` шаблона (`TEMPLATE_URL`) или `LATEST`; печатает `current=… latest=… upgrade=true\|false`, пишет `.ci-out/platform-upgrade.env` и сводку |
-| `ci-install-service` | то же, что `ci-install` из `go.yml`: одноимённые задачи двух include с `flatten` Task не допускает |
+| `ci-install-service` | то же, что `ci-install` из `go.yml` (те же правила скачивания): одноимённые задачи двух include с `flatten` Task не допускает |
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `GO_ARCH_LINT_VERSION` | `v1.19.3` | версия go-arch-lint |
-| `BUF_VERSION` | `v1.76.0` | версия buf |
-| `KO_VERSION` | `v0.19.2` | версия ko |
+| `PLATFORM_CI_RELEASES_URL`, `PLATFORM_CI_INSTALL_REF` | как у `go.yml` | для `ci-install-service` |
 | `KO_BASE_IMAGE` | `gcr.io/distroless/static-debian13:nonroot` | базовый образ |
 | `BUF_AGAINST` | пусто | с чем сравнивает `proto-breaking`; перекрывает выбор базы |
 | `BASE` | `main` | ветка для `proto-breaking` вне CI |
@@ -657,6 +699,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `task-version` | string | `"3.55.0"` | версия Task |
 | `second-ci-url` | string | `""` | служебный, для выпуска самого `ci`: адрес проекта второго CI (зеркало на GitLab); его пайплайн на SHA выпуска должен быть успешным; пусто — без проверки |
 | `skip-second-ci` | boolean | `false` | служебный, для выпуска самого `ci`: выпустить без проверки второго CI; в Release добавляется строка «Адаптер GitLab в этой версии не проверен.» |
+| `assets-task` | string | `""` | задача Taskfile, которая собирает вложения выпуска в `dist/`; шаг `task <assets-task> VERSION=…` идёт перед `release-publish` без токена в окружении, `release-publish` получает `ASSETS_DIR=dist`; пусто — выпуск без вложений. Нужен выпуску самого `ci` (бинарники `platform-ci`), потребителям — только если их выпуск несёт вложения |
 | `trusted-hosts` | string | `github.com` | хосты удалённых Taskfile, которым `task` доверяет без вопроса (`--trusted-hosts`), через запятую |
 
 Проверки и выпуск — задачи `release-check` и `release-publish` общего Taskfile, то есть CLI той версии `ci`, что в `?ref=` Taskfile репозитория. Запуск `dispatch-workflow` на теге — `gh workflow run`: операция только GitHub (на GitLab пайплайн тега запускается сам).
@@ -688,7 +731,7 @@ testcontainers запускает служебный контейнер ryuk, к
 
 | Пресет | Для кого | Что делает |
 |---|---|---|
-| `default` | основа остальных | `config:recommended`, `:configMigration`, `minimumReleaseAge: 3 days`; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для `?ref=` в include Taskfile `ci` и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidy]` |
+| `default` | основа остальных | `config:recommended`, `:configMigration`, `minimumReleaseAge: 3 days`; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для манифеста инструментов (`toolset/manifest.yaml`) и дополнения потребителя (`.platform-tools.yaml`): пара «версия + хеш файла сумм выпуска» обновляется одним изменением, для `?ref=` в include Taskfile `ci` и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidy]` |
 | `library` | библиотеки | `default`, но `go.mod` не обновляется (минимальные версии зависимостей); исключение — PR об уязвимостях |
 | `service` | сервисы | `default`, плюс все модули `github.com/a1exv1/go-platform-*` обновляются в сервисе одной группой `go-platform modules`, одним PR (ADR 0008 шаблона); набор версий проверяет CI сервиса |
 | `template` | шаблон сервисов | `default` без исключений |
@@ -774,6 +817,8 @@ gh workflow run release-ci.yml --ref main -f version=vX.Y.Z
 
 `release-ci.yml` передаёт `dispatch-workflow: ci.yml`: после выпуска `ci.yml` запускается на теге и проверяет путь публикации образа по тегу — фикстура сервиса публикуется как `ghcr.io/a1exv1/go-platform-ci/fixture-service:vX.Y.Z`.
 
+Выпуск `ci` несёт вложения: `release-ci.yml` передаёт `assets-task: dist` и точную версию Go (литерал `go-version`, равный `DIST_GO_VERSION` корневого Taskfile). Задача `dist` собирает `platform-ci_<os>_<arch>` для `linux/amd64`, `linux/arm64`, `darwin/arm64`, `darwin/amd64` и `dist/checksums.txt`, затем `dist-check` проверяет их до публикации. Release создаётся атомарно: черновик, загрузка вложений, публикация (тег появляется при публикации). После выпуска `ci.yml` на теге запускает задачу `release-assets`: вложения скачиваются, сверяются с `checksums.txt`, `dist` пересобирается из исходника тега тем же Go и должен совпасть побайтно. Выпуск `ci` требует включённых в репозитории **Immutable releases**; выключение меняет модель доверия ([ADR 0006](docs/adr/0006-platform-ci-release-binaries.md)).
+
 ### Выпуск `ci` с зеркалом
 
 Каждая версия `ci` выходит на двух хостингах: тег на GitHub и тот же тег на том же SHA в зеркале `gitlab.com/a1exv1/go-platform-ci`, где публикуется релиз каталога CI/CD. Порядок:
@@ -810,13 +855,19 @@ task test-workflows  # internal/workflows: тест тонкости, контр
 task test-contract CI=github DIR=<каталог>  # сверка .ci-out/ фикстур с tests/ci-out.golden (задача contract)
 task mirror-push REF=refs/heads/main        # отправка в зеркало; ключ — GITLAB_MIRROR_SSH_KEY
 task mirror-verify TAG=vX.Y.Z               # тег на GitHub и в зеркале указывает на один SHA
+task dist VERSION=vX.Y.Z                    # бинарники выпуска platform-ci в dist/ и проверка dist-check (нужен Go ровно DIST_GO_VERSION)
+task dist-dry-run                           # путь вложений до выпуска: dist v0.0.0, dist-check, release-publish --dry-run --assets-dir dist
+task release-assets VERSION=vX.Y.Z          # проверка опубликованного выпуска: вложения и побайтная пересборка dist (сеть)
 ```
 
-- `task lint-ci` в CI и локально — одна и та же команда. zizmor выполняет онлайн-аудиты, только если задан `GH_TOKEN` (в CI задан всегда); локально: `GH_TOKEN=$(gh auth token) task lint-ci`.
+- `task lint-ci` в CI и локально — одна и та же команда (actionlint — из `.platform-tools.yaml`, через `platform-ci tool`). zizmor выполняет онлайн-аудиты, только если задан `GH_TOKEN` (в CI задан всегда); локально: `GH_TOKEN=$(gh auth token) task lint-ci`.
 - Фикстуры подключают `taskfiles/` локальным путём (`../../taskfiles/go.yml`), поэтому CI на ветке проверяет Taskfile и CLI этого же коммита, а не опубликованный тег. `ci.yml` вызывает workflows как `./.github/workflows/…` — тоже из этого коммита, в том числе `go-library.yml` для корневого модуля. `version-check` допускает локальный include только в самом `go-platform-ci`.
 - Отрицательные проверки (`internal/fixtures`): сломанная копия фикстуры во временном git-репозитории должна дать падение — лишний `require` (`tidy-check`), испорченный и новый сгенерированный файл (`generate-check`), запрещённый импорт (`lint`, `arch-lint`), `null` в модуле платформы (`lint-config`), proto без пакета и удалённое поле (`proto-lint`, `proto-breaking`). Сверку версий `version-check` проверяют юнит-тесты `internal/versioncheck`.
-- `internal/workflows` проверяет workflows. Тест тонкости: в `run:` reusable workflows и в `script`, `before_script` компонентов `templates/` одна строка без `if`, `case`, `for`, `while`, `jq`, `sed`, `awk`, `;`, `&&`, `||`, `$(`, обратных кавычек и `${{` — логика уходит в `platform-ci` и Taskfile; выражения в `if`, `outputs`, `with`, `env`, `strategy` — язык адаптера, `ci.yml` и `.gitlab-ci.yml` самого репозитория исключены; интерполяции `$[[ … ]]` в `script` запрещены (входы — через `variables:`). Кроме того: ключи `with:` есть среди входов вызываемого workflow, reusable workflows не вызывают соседей через `./` (только `$/`), в `concurrency` нет `github.job`, все задачи `ci.yml` перечислены в `needs` у `ci-ok`.
+- `internal/workflows` проверяет workflows. Тест тонкости: в `run:` reusable workflows и в `script`, `before_script` компонентов `templates/` одна строка без `if`, `case`, `for`, `while`, `jq`, `sed`, `awk`, `;`, `&&`, `||`, `$(`, обратных кавычек и `${{` — логика уходит в `platform-ci` и Taskfile; `go install`, `go run` пакетов (кроме `./internal/cmd/mirror` в корневом Taskfile) и `curl` чего-либо, кроме архива Task, в адаптерах запрещены; выражения в `if`, `outputs`, `with`, `env`, `strategy` — язык адаптера, `ci.yml` и `.gitlab-ci.yml` самого репозитория исключены; интерполяции `$[[ … ]]` в `script` запрещены (входы — через `variables:`). Кроме того: ключи `with:` есть среди входов вызываемого workflow, reusable workflows не вызывают соседей через `./` (только `$/`), в `concurrency` нет `github.job`, все задачи `ci.yml` перечислены в `needs` у `ci-ok`.
 - Самопроверка адаптера GitLab — корневой `.gitlab-ci.yml`, выполняется только в зеркале: компоненты подключаются из того же коммита (`$CI_COMMIT_SHA`) на фикстуры `tests/`, задача `contract` сверяет `.ci-out/`. Образ `fixture-service` публикуется в реестр зеркала при каждом push в `main`, прошедшем фильтр `changes`, и при ручном прогоне — старые образы убирает политика очистки реестра (Settings → Packages and registries → Cleanup policies в проекте зеркала; порядок настройки — в [дизайне](docs/superpowers/specs/2026-12-19-ci-v0.4-gitlab-design.md), «Действия пользователя»).
+- Тест `internal/fixtures` с тегом `integration` сверяет манифест с живыми выпусками (файл сумм каждой записи против `checksums_sha256`, имена вложений для четырёх платформ, `--version` бинарника платформы раннера) и гоняет ветку скачивания `ci-install` против `httptest`; фикстуры используют общий каталог инструментов `.bin/tools` репозитория.
+- `dist` собирает с `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` и закреплённым окружением сборки (`GOENV=off`, `GOWORK=off`, `GOFLAGS=`, `GOAMD64=v1`, `GOARM64=v8.0` и др.); сборка воспроизводима, `release-assets` на теге это проверяет (ADR 0006).
+- Задача `dist-dry-run` в `ci.yml` (PR и `main`) проверяет путь вложений до выпуска без токена: `dist VERSION=v0.0.0` с `dist-check`, затем `release-publish --dry-run --assets-dir dist`. Раздел версии — во временном CHANGELOG, теги — из пустого временного репозитория: настоящие CHANGELOG и теги выпуск `v0.0.0` не пропустят. Готовность CHANGELOG проверяет `release-check` при выпуске.
 - Новая задача в `ci.yml` добавляется в `needs` задачи `ci-ok` — это единственная обязательная проверка `main`.
 
 ## Лицензия

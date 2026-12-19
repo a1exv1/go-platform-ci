@@ -3,7 +3,7 @@ version: "3"
 # Общие задачи Go для библиотек и сервисов платформы.
 # Подключение: includes: { go: { taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=vX.Y.Z, flatten: true } }.
 # Логика платформы — в CLI platform-ci той же версии (?ref= адреса include), он ставится в ./.bin.
-# Остальные инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
+# Инструменты — через platform-ci tool (манифест toolset/manifest.yaml, версии обновляет Renovate).
 
 env:
   GOTOOLCHAIN: local
@@ -11,53 +11,104 @@ env:
 vars:
   # Адреса репозитория ci (GitHub и зеркало GitLab) — единственное место значения по умолчанию.
   CI_REPOS: "https://github.com/a1exv1/go-platform-ci,https://gitlab.com/a1exv1/go-platform-ci"
-  GOTESTSUM_VERSION: "v1.13.0" # renovate: datasource=go depName=gotest.tools/gotestsum
-  GOVULNCHECK_VERSION: "v1.11.0" # renovate: datasource=go depName=golang.org/x/vuln
-  GOLANGCI_LINT_VERSION: "v2.16.0" # renovate: datasource=github-releases depName=golangci/golangci-lint
+  # Адрес вложений выпусков ci (задача ci-install): <адрес>/<тег>/<файл>. Перекрывается переменной
+  # PLATFORM_CI_RELEASES_URL — для теста и будущего зеркала выпусков.
+  PLATFORM_CI_RELEASES_URL: '{{default "https://github.com/a1exv1/go-platform-ci/releases/download" .PLATFORM_CI_RELEASES_URL}}'
 
 tasks:
   ci-install:
     desc: >-
-      Ставит platform-ci в ./.bin: при удалённом include — go install версии из ?ref= адреса include,
-      при локальном (фикстуры самого ci) — go build из рабочей копии
+      Ставит platform-ci в ./.bin: при удалённом include — бинарник из выпуска ci для тега из ?ref=
+      (сверка sha256 по checksums.txt выпуска) или go install, если ссылка не тег или бинарника для
+      платформы нет; при локальном (фикстуры самого ci) — go build из рабочей копии
     run: once
     silent: true
     vars:
-      # У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
-      CI_REF: '{{if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+      # Служебная PLATFORM_CI_INSTALL_REF (только для тестов) заменяет ref из ?ref= и включает ветку удалённого
+      # include при локальном. У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
+      CI_REMOTE: '{{if or .PLATFORM_CI_INSTALL_REF (not .TASKFILE_DIR)}}true{{end}}'
+      CI_REF: '{{if .PLATFORM_CI_INSTALL_REF}}{{.PLATFORM_CI_INSTALL_REF}}{{else if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+      # Тег выпуска решается здесь, а не в shell: в Go-регулярке $ — конец всей строки, перевод строки не пройдёт.
+      CI_TAG: '{{if regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" .CI_REF}}true{{end}}'
     status:
       # Локальный include и include без ref — всегда в cmds (без ref там ошибка).
-      - '{{if or .TASKFILE_DIR (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
+      - '{{if or (not .CI_REMOTE) (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
     cmds:
       - |
         set -eu
-        {{if not .TASKFILE_DIR}}
-        if [ -z {{shellQuote .CI_REF}} ]; then
+        {{if .CI_REMOTE}}
+        ref={{shellQuote .CI_REF}}
+        if [ -z "$ref" ]; then
           echo "ci-install: include общего Taskfile должен быть git-адресом с ?ref=vX.Y.Z, получено: "{{shellQuote .TASKFILE}} >&2
           exit 1
         fi
         {{end}}
         mkdir -p .bin
-        # Сборка во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
+        # Сборка и скачивание — во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
         tmp=$(mktemp -d "$PWD/.bin/.platform-ci-XXXXXX")
         trap 'rm -rf "$tmp"' EXIT
-        {{if .TASKFILE_DIR -}}
+        {{if not .CI_REMOTE -}}
         go build -C {{shellQuote .TASKFILE_DIR}}/.. -o "$tmp/platform-ci" ./cmd/platform-ci
         {{- else -}}
-        GOBIN="$tmp" go install github.com/a1exv1/go-platform-ci/cmd/platform-ci@{{.CI_REF}} || {
-          echo "ci-install: не удалось поставить platform-ci@"{{shellQuote .CI_REF}}" (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
+        os=$(uname -s | tr '[:upper:]' '[:lower:]')
+        arch=$(uname -m)
+        case $arch in
+          x86_64 | amd64) arch=amd64 ;;
+          aarch64 | arm64) arch=arm64 ;;
+        esac
+        case $os/$arch in
+          linux/amd64 | linux/arm64 | darwin/amd64 | darwin/arm64) reason= ;;
+          *) reason="нет бинарника для $os/$arch" ;;
+        esac
+        {{if not .CI_TAG}}reason="ссылка не тег выпуска"{{end}}
+        if [ -z "$reason" ]; then
+          # Выпуск ci неизменяемый, скачивание без токена. Любой сбой — ошибка, go install не вызывается.
+          name=platform-ci_${os}_${arch}
+          base={{shellQuote (trimSuffix "/" .PLATFORM_CI_RELEASES_URL)}}/$ref
+          # Повторы — только с --retry-all-errors: curl 8.14 (macOS) с одним --retry после 404 или отказа
+          # соединения возвращает код 0. С --retry-all-errors код верный, повторяется и 404 (около 6 с).
+          for f in checksums.txt "$name"; do
+            curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/$f" "$base/$f" || {
+              echo "ci-install: не удалось скачать $base/$f" >&2
+              exit 1
+            }
+          done
+          want=$(awk -v f="$name" '$2 == f || $2 == "*" f { n++; h = $1 } END { if (n == 1) print h }' "$tmp/checksums.txt")
+          if [ -z "$want" ]; then
+            echo "ci-install: в $base/checksums.txt нет ровно одной строки для $name" >&2
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            got=$(sha256sum "$tmp/$name" | awk '{ print $1 }')
+          else
+            got=$(shasum -a 256 "$tmp/$name" | awk '{ print $1 }')
+          fi
+          if [ "$got" != "$want" ]; then
+            echo "ci-install: sha256 $base/$name не совпадает: ожидался $want (checksums.txt), получен $got" >&2
+            exit 1
+          fi
+          chmod +x "$tmp/$name"
+          mv -f "$tmp/$name" .bin/platform-ci
+          exit 0
+        fi
+        echo "ci-install: platform-ci@$ref — go install ($reason)" >&2
+        GOBIN="$tmp" go install "github.com/a1exv1/go-platform-ci/cmd/platform-ci@$ref" || {
+          echo "ci-install: не удалось поставить platform-ci@$ref (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
           exit 1
         }
         {{- end}}
         mv -f "$tmp/platform-ci" .bin/platform-ci
 
   lint-install:
-    desc: Ставит golangci-lint {{.GOLANGCI_LINT_VERSION}} в ./.bin официальным скриптом
-    status:
-      - test "$(.bin/golangci-lint version --short 2>/dev/null)" = "{{trimPrefix "v" .GOLANGCI_LINT_VERSION}}"
+    desc: Ставит golangci-lint из манифеста platform-ci и кладёт его в ./.bin/golangci-lint
+    deps: [ci-install]
     cmds:
-      # Скрипт установки — из тега той же версии, а не плавающий golangci-lint.run/install.sh.
-      - curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/{{.GOLANGCI_LINT_VERSION}}/install.sh | sh -s -- -b .bin {{.GOLANGCI_LINT_VERSION}}
+      - .bin/platform-ci tool install golangci-lint
+      # Путь .bin/golangci-lint постоянный (на нём ключ кеша в адаптерах); жёсткая ссылка, при неудаче — копия.
+      - |
+        set -eu
+        src=$(.bin/platform-ci tool path golangci-lint)
+        ln -f "$src" .bin/golangci-lint 2>/dev/null || cp -f "$src" .bin/golangci-lint
 
   lint-config:
     desc: >-
@@ -110,7 +161,8 @@ tasks:
     desc: >-
       Тег и релиз на хостинге после повторной проверки тегов и CHANGELOG; .ci-out/summary/release.md.
       Переменные: VERSION (обязательна), DRY_RUN (true — только показать), SHA, REPO_URL,
-      SECOND_CI_SKIPPED (true — дописать «Адаптер GitLab в этой версии не проверен.»)
+      SECOND_CI_SKIPPED (true — дописать «Адаптер GitLab в этой версии не проверен.»),
+      ASSETS_DIR (каталог вложений выпуска: все файлы и обязательный checksums.txt; только GitHub)
     deps: [ci-install]
     requires:
       vars: [VERSION]
@@ -122,6 +174,7 @@ tasks:
         .bin/platform-ci release-publish --version {{shellQuote .VERSION}} --dry-run={{shellQuote .DRY_RUN}}
         {{if eq .SECOND_CI_SKIPPED "true"}}--second-ci-skipped{{end}}
         {{if .SHA}}--sha {{shellQuote .SHA}}{{end}} {{if .REPO_URL}}--repo-url {{shellQuote .REPO_URL}}{{end}}
+        {{if .ASSETS_DIR}}--assets-dir {{shellQuote .ASSETS_DIR}}{{end}}
 
   release-notes:
     desc: Текст раздела версии из CHANGELOG.md в stdout. Переменная VERSION (обязательна)
@@ -164,7 +217,7 @@ tasks:
       # Отчёт при упавших тестах пишет defer (код тестов не маскируется), при успешных — обычная команда:
       # сбой самого отчёта тогда роняет задачу, а не теряется в defer.
       - defer: '{{if .EXIT_CODE}}{{.REPORT}} --exit-code {{.EXIT_CODE}}{{end}}'
-      - go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname --junitfile .ci-out/junit.xml -- -race -count=1 -coverprofile=.ci-out/coverage.out ./...
+      - .bin/platform-ci tool run gotestsum -- --format pkgname --junitfile .ci-out/junit.xml -- -race -count=1 -coverprofile=.ci-out/coverage.out ./...
       - '{{.REPORT}} --exit-code 0'
 
   test-integration:
@@ -189,7 +242,7 @@ tasks:
       - task: ci-install
         if: '[ -n {{shellQuote .HAS}} ]'
       - defer: '{{if and .HAS .EXIT_CODE}}{{.REPORT}} --exit-code {{.EXIT_CODE}}{{end}}'
-      - cmd: go run gotest.tools/gotestsum@{{.GOTESTSUM_VERSION}} --format pkgname --junitfile .ci-out/junit-integration.xml -- -race -count=1 -tags integration ./...
+      - cmd: .bin/platform-ci tool run gotestsum -- --format pkgname --junitfile .ci-out/junit-integration.xml -- -race -count=1 -tags integration ./...
         if: '[ -n {{shellQuote .HAS}} ]'
       - cmd: '{{.REPORT}} --exit-code 0'
         if: '[ -n {{shellQuote .HAS}} ]'
@@ -201,11 +254,17 @@ tasks:
 
   vuln:
     desc: Уязвимости в достижимом коде (код 3 при находке); tools/go.mod, если есть
+    deps: [ci-install]
     cmds:
-      - go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+      - .bin/platform-ci tool run govulncheck -- ./...
+      # В tools/ пути дополнения и каталога инструментов — абсолютные, от корня модуля
+      # (относительный PLATFORM_CI_TOOLS_DIR после cd указал бы на другой каталог).
       - |
         if [ -f tools/go.mod ]; then
-          cd tools && go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} ./...
+          root=$PWD
+          dir=${PLATFORM_CI_TOOLS_DIR:-.bin/tools}
+          case $dir in /*) ;; *) dir=$root/$dir ;; esac
+          cd tools && "$root/.bin/platform-ci" tool run --overlay "$root/.platform-tools.yaml" --dir "$dir" govulncheck -- ./...
         fi
 
   tidy:

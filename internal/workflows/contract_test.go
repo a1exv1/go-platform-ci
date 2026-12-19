@@ -110,6 +110,12 @@ var adapterExceptions = []exception{
 		Reason: "служебный вход, только выпуск самого ci (второй репозиторий CI)",
 	},
 	{
+		Pair: "release", Kind: "input", Name: "assets-task", Side: github,
+		Reason: "вложения выпуска (бинарники) публикуются только на GitHub Releases: forge GitLab с вложениями " +
+			"возвращает ошибку, бинарники platform-ci берутся только с GitHub. Снять, когда появится первый " +
+			"проект на GitLab с бинарниками: пакетный реестр, релиз со ссылками и вход assets-task в templates/release.yml",
+	},
+	{
 		Pair: "platform-upgrade", Kind: "input", Name: "task-version", Side: github,
 		Reason: "на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива",
 	},
@@ -374,22 +380,17 @@ func TestToolVersionsMatch(t *testing.T) {
 		}
 	}
 
-	// KO_VERSION задан один раз — в Taskfile, адаптеры его не дублируют.
-	koFiles := 0
-	for _, g := range []string{"../../taskfiles/*.yml", "../../templates/*.yml", "../../.github/workflows/*.yml"} {
+	// Версии инструментов живут только в манифесте platform-ci (toolset/manifest.yaml): переменных
+	// *_VERSION инструментов нет ни в taskfiles, ни в адаптерах.
+	toolVersion := regexp.MustCompile(`(?m)^\s*(KO|BUF|GO_ARCH_LINT|GOTESTSUM|GOVULNCHECK|GOLANGCI_LINT|ACTIONLINT)_VERSION:`)
+	for _, g := range []string{"../../taskfiles/*.yml", "../../templates/*.yml", "../../.github/workflows/*.yml", "../../Taskfile.yml"} {
 		files, _ := filepath.Glob(g)
 		for _, f := range files {
 			b, _ := os.ReadFile(f)
-			if regexp.MustCompile(`(?m)^\s*KO_VERSION:`).Match(b) {
-				koFiles++
-				if !strings.Contains(f, "taskfiles/") {
-					t.Errorf("%s: KO_VERSION задаётся только в Taskfile", f)
-				}
+			if m := toolVersion.Find(b); m != nil {
+				t.Errorf("%s: переменная версии инструмента %q — версии только в манифесте toolset/manifest.yaml", f, strings.TrimSpace(string(m)))
 			}
 		}
-	}
-	if koFiles != 1 {
-		t.Errorf("KO_VERSION задан в %d файлах, ожидался один (taskfiles/service.yml)", koFiles)
 	}
 
 	// Образ dind один во всех компонентах.

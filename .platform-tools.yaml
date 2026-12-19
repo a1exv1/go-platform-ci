@@ -1,0 +1,11 @@
+# Дополнение манифеста инструментов для самого ci: actionlint нужен только этому репозиторию
+# (задача lint-ci), в общий манифест он не входит. Формат — как у toolset/manifest.yaml.
+tools:
+  - name: actionlint
+    repo: rhysd/actionlint
+    version: v1.7.12 # renovate-pair: datasource=github-release-attachments depName=rhysd/actionlint
+    checksums_sha256: 433028cf0ba3c42163ea1a668dedce30fcdbe84fe912b1a5e288c006eab8a4f5
+    checksums: actionlint_{{.Version}}_checksums.txt
+    asset: actionlint_{{.Version}}_{{.OS}}_{{.Arch}}.tar.gz
+    binary: actionlint
+    go_package: github.com/rhysd/actionlint/cmd/actionlint
