@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Общий пресет платформы: версии инструментов, workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z",
+  "description": "Общий пресет платформы: версии инструментов (манифест и дополнение), workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z",
   "extends": ["config:recommended", ":configMigration"],
   "minimumReleaseAge": "3 days",
   "postUpdateOptions": ["gomodTidy"],
@@ -36,6 +36,18 @@
         "PLATFORM_CI_TASK_VERSION:\\s*[\"']?(?<currentValue>[^\"'\\s#]+)[\"']?\\s*#\\s*renovate-pair:\\s*datasource=github-release-attachments\\s+depName=(?<depName>\\S+)\\s*\\n\\s*PLATFORM_CI_TASK_SHA256:\\s*[\"']?(?<currentDigest>[0-9a-f]{64})[\"']?"
       ],
       "datasourceTemplate": "github-release-attachments"
+    },
+    {
+      "description": "Манифест инструментов (toolset/manifest.yaml) и дополнение потребителя (.platform-tools.yaml). Пара: строка version с маркером `# renovate-pair:` и сразу за ней checksums_sha256 (sha256 файла сумм выпуска) — одно обновление меняет оба значения (currentDigest). Запись только из исходников: version с маркером `# renovate:`. Строка между version и checksums_sha256 ломает пару, тест это ловит",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^toolset/manifest\\.ya?ml$/",
+        "/(^|/)\\.platform-tools\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*version:\\s*[\"']?(?<currentValue>[^\"'\\s#]+)[\"']?\\s*#\\s*renovate-pair:\\s*datasource=(?<datasource>github-release-attachments)\\s+depName=(?<depName>\\S+)[ \\t]*\\n[ \\t]*checksums_sha256:\\s*[\"']?(?<currentDigest>[0-9a-f]{64})[\"']?",
+        "(?:^|\\n)[ \\t]*version:\\s*[\"']?(?<currentValue>[^\"'\\s#]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>[\\w-]+)\\s+depName=(?<depName>\\S+)"
+      ]
     },
     {
       "description": "Версия ci в include удалённого Taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/<файл>.yml?ref=vX.Y.Z",
@@ -85,7 +97,7 @@
       "extractVersion": "^v(?<version>\\d+\\.\\d+\\.\\d+)$"
     },
     {
-      "description": "golangci-lint: бинарник из Taskfile и action обновляются вместе",
+      "description": "golangci-lint: бинарник из манифеста инструментов и action обновляются вместе",
       "matchPackageNames": ["golangci/golangci-lint", "golangci/golangci-lint-action"],
       "groupName": "golangci-lint"
     },

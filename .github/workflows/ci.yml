@@ -109,6 +109,9 @@ jobs:
           version: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
       - name: task test-renovate
         run: task test-renovate
+        env:
+          # Поиск обновлений пары github-release-attachments: Renovate требует токен GitHub.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Корневой модуль (CLI platform-ci) — как любая библиотека платформы. Его интеграционные тесты
   # (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/.

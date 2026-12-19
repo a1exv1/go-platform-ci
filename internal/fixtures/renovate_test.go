@@ -54,6 +54,10 @@ type dep struct {
 	CurrentDigest string `json:"currentDigest"`
 	Datasource    string `json:"datasource"`
 	DepType       string `json:"depType"`
+	Updates       []struct {
+		NewValue  string `json:"newValue"`
+		NewDigest string `json:"newDigest"`
+	} `json:"updates"`
 }
 
 type packageFile struct {
@@ -169,13 +173,7 @@ jobs:
 		})
 	}
 
-	// Все datasource-ы из аннотаций taskfiles/*.yml.
-	has("regex", "taskfiles/go.yml", "golangci/golangci-lint", "v2.16.0", "github-releases")
-	has("regex", "taskfiles/go.yml", "gotest.tools/gotestsum", "v1.13.0", "go")
-	has("regex", "taskfiles/go.yml", "golang.org/x/vuln", "v1.11.0", "go")
-	has("regex", "taskfiles/service.yml", "github.com/google/ko", "v0.19.2", "go")
-	has("regex", "taskfiles/service.yml", "github.com/bufbuild/buf", "v1.76.0", "go")
-	has("regex", "taskfiles/service.yml", "github.com/fe3dback/go-arch-lint", "v1.19.3", "go")
+	// Аннотации taskfiles/*.yml: образ KO_BASE_IMAGE (версии инструментов теперь в манифесте).
 	has("regex", "taskfiles/service.yml", "gcr.io/distroless/static-debian13", "nonroot", "docker")
 	// ci: оба ?ref= в Taskfile, вызов workflow и тег пресета.
 	has("regex", "Taskfile.yml", "a1exv1/go-platform-ci", "v0.1.0", "github-tags")
@@ -321,6 +319,33 @@ func TestRenovatePresets(t *testing.T) {
 // и возвращает все извлечённые зависимости.
 func extractDeps(t *testing.T, repo string) []extracted {
 	t.Helper()
+	return renovateDryRun(t, repo, "extract", "Extracted dependencies")
+}
+
+// lookupDeps — то же, но с поиском обновлений (сеть): зависимости несут updates. Для github-release-attachments
+// Renovate требует токен GitHub: берётся из GITHUB_COM_TOKEN, GITHUB_TOKEN, GH_TOKEN или `gh auth token`.
+func lookupDeps(t *testing.T, repo string) []extracted {
+	t.Helper()
+	return renovateDryRun(t, repo, "lookup", "packageFiles with updates", "RENOVATE_GITHUB_COM_TOKEN="+githubToken(t))
+}
+
+func githubToken(t *testing.T) string {
+	t.Helper()
+	for _, name := range []string{"GITHUB_COM_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
+		if v := os.Getenv(name); v != "" {
+			return v
+		}
+	}
+	if out, err := exec.Command("gh", "auth", "token").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return strings.TrimSpace(string(out))
+	}
+	t.Fatal("нужен токен GitHub для поиска обновлений: GITHUB_TOKEN или gh auth login")
+	return ""
+}
+
+// renovateDryRun запускает renovate --dry-run=<mode> и разбирает packageFiles из сообщения debug-лога msg.
+func renovateDryRun(t *testing.T, repo, mode, msg string, env ...string) []extracted {
+	t.Helper()
 	requireNode(t)
 	root := repoRoot(t)
 	config := filepath.Join(t.TempDir(), "config.json")
@@ -329,14 +354,14 @@ func extractDeps(t *testing.T, repo string) []extracted {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	gitCommit(t, repo, "fixture")
-	cmd := exec.Command("npx", "--yes", "--package", "renovate@"+renovateVersion(t), "renovate", "--platform=local", "--dry-run=extract")
+	cmd := exec.Command("npx", "--yes", "--package", "renovate@"+renovateVersion(t), "renovate", "--platform=local", "--dry-run="+mode)
 	cmd.Dir = repo
-	cmd.Env = append(os.Environ(), "RENOVATE_CONFIG_FILE="+config, "LOG_LEVEL=debug", "LOG_FORMAT=json")
+	cmd.Env = append(append(os.Environ(), "RENOVATE_CONFIG_FILE="+config, "LOG_LEVEL=debug", "LOG_FORMAT=json"), env...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	logOut, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("renovate --dry-run=extract: %v\n%s", err, tail(stderr.String(), 20))
+		t.Fatalf("renovate --dry-run=%s: %v\n%s", mode, err, tail(stderr.String(), 20))
 	}
 	var files map[string][]packageFile
 	sc := bufio.NewScanner(strings.NewReader(string(logOut)))
@@ -344,14 +369,18 @@ func extractDeps(t *testing.T, repo string) []extracted {
 	for sc.Scan() {
 		var line struct {
 			Msg          string                   `json:"msg"`
-			PackageFiles map[string][]packageFile `json:"packageFiles"`
+			PackageFiles map[string][]packageFile `json:"packageFiles"` // "Extracted dependencies"
+			Config       map[string][]packageFile `json:"config"`       // "packageFiles with updates"
 		}
-		if json.Unmarshal(sc.Bytes(), &line) == nil && line.Msg == "Extracted dependencies" {
+		if json.Unmarshal(sc.Bytes(), &line) == nil && line.Msg == msg {
 			files = line.PackageFiles
+			if files == nil {
+				files = line.Config
+			}
 		}
 	}
 	if files == nil {
-		t.Fatal("в логе Renovate нет сообщения 'Extracted dependencies' с packageFiles (формат лога изменился?)")
+		t.Fatalf("в логе Renovate нет сообщения %q с packageFiles (формат лога изменился?)", msg)
 	}
 	var flat []extracted
 	for m, pfs := range files {
@@ -611,4 +640,136 @@ func TestRenovateTaskDigest(t *testing.T) {
 	t.Run("каждая зависимость извлечена одним менеджером", func(t *testing.T) {
 		assertEachDepOnce(t, root, flat)
 	})
+}
+
+// Манифест инструментов: пара «version + checksums_sha256» — одна зависимость с currentDigest, запись из исходников
+// (govulncheck) — зависимость без digest; число извлечений в каждом файле равно числу аннотаций.
+func TestRenovateToolsetExtract(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	writeFile(t, filepath.Join(repo, "toolset/manifest.yaml"), readFile(t, filepath.Join(root, "toolset/manifest.yaml")))
+	writeFile(t, filepath.Join(repo, ".platform-tools.yaml"), readFile(t, filepath.Join(root, ".platform-tools.yaml")))
+	flat := extractDeps(t, repo)
+
+	manifest := readFile(t, filepath.Join(root, "toolset/manifest.yaml"))
+	entries := len(regexp.MustCompile(`(?m)^  - name:`).FindAllString(manifest, -1))
+	pairs := len(regexp.MustCompile(`(?m)^    checksums_sha256:`).FindAllString(manifest, -1))
+	if entries != 6 || pairs != 5 {
+		t.Fatalf("манифест: записей %d, пар %d, ожидалось 6 и 5", entries, pairs)
+	}
+	total, digests := 0, 0
+	for _, e := range flat {
+		if e.manager != "regex" || e.file != "toolset/manifest.yaml" {
+			continue
+		}
+		total++
+		if e.CurrentDigest != "" {
+			digests++
+			if e.Datasource != "github-release-attachments" || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(e.CurrentDigest) {
+				t.Errorf("%s: datasource=%s digest=%q", e.DepName, e.Datasource, e.CurrentDigest)
+			}
+		}
+	}
+	if total != entries || digests != pairs {
+		t.Errorf("извлечено %d зависимостей (%d с digest), ожидалось %d (%d)", total, digests, entries, pairs)
+	}
+	if countDeps(flat, "regex", "toolset/manifest.yaml", "golang.org/x/vuln", "v1.11.0", "go") != 1 {
+		t.Error("govulncheck (datasource=go) не извлечён ровно один раз")
+	}
+	if countDeps(flat, "regex", "toolset/manifest.yaml", "bufbuild/buf", "", "github-release-attachments") != 1 {
+		t.Error("buf не извлечён ровно один раз")
+	}
+	t.Run("аннотации и извлечения совпадают в манифесте и дополнении", func(t *testing.T) {
+		files := []string{"toolset/manifest.yaml", ".platform-tools.yaml"}
+		texts := map[string]string{}
+		got := map[string]int{}
+		for _, f := range files {
+			texts[f] = readFile(t, filepath.Join(repo, f))
+		}
+		for _, e := range flat {
+			if e.manager == "regex" {
+				got[e.file]++
+			}
+		}
+		for _, msg := range regexCountMismatches(files, texts, got) {
+			t.Error(msg)
+		}
+	})
+}
+
+// Дополнение потребителя: одна запись из tests/go-service/.platform-tools.yaml извлекается как пара с digest.
+// В прогоне файл лежит вне tests/: config:recommended исключает каталоги tests из обхода Renovate.
+func TestRenovateOverlayExtract(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	src := filepath.Join(root, "tests", "go-service", ".platform-tools.yaml")
+	text := readFile(t, src)
+	writeFile(t, filepath.Join(repo, "services/api/.platform-tools.yaml"), text)
+	flat := extractDeps(t, repo)
+	version := regexp.MustCompile(`version: (\S+) # renovate-pair`).FindStringSubmatch(text)
+	sum := regexp.MustCompile(`checksums_sha256: ([0-9a-f]{64})`).FindStringSubmatch(text)
+	if version == nil || sum == nil {
+		t.Fatal("в дополнении нет пары version + checksums_sha256")
+	}
+	n := 0
+	for _, e := range flat {
+		if e.manager == "regex" && e.file == "services/api/.platform-tools.yaml" {
+			n++
+			if e.CurrentValue != version[1] || e.CurrentDigest != sum[1] || e.Datasource != "github-release-attachments" {
+				t.Errorf("значение=%s digest=%s datasource=%s", e.CurrentValue, e.CurrentDigest, e.Datasource)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("извлечено %d зависимостей, ожидалась одна", n)
+	}
+}
+
+// Сухой прогон со старой парой buf: Renovate поднимает версию и хеш файла сумм вместе.
+func TestRenovateToolsetDigestUpdate(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	copyFiles(t, filepath.Join(root, "internal", "fixtures", "testdata", "toolset-old-pair"), filepath.Join(repo, "toolset"), "manifest.yaml")
+	flat := lookupDeps(t, repo)
+	for _, e := range flat {
+		if e.manager != "regex" || e.file != "toolset/manifest.yaml" || e.DepName != "bufbuild/buf" {
+			continue
+		}
+		if len(e.Updates) == 0 {
+			t.Fatalf("обновление buf не найдено: %+v", e.dep)
+		}
+		u := e.Updates[0]
+		if u.NewValue == "v1.74.0" || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(u.NewDigest) || u.NewDigest == e.CurrentDigest {
+			t.Errorf("версия %s, хеш %s не обновились вместе", u.NewValue, u.NewDigest)
+		}
+		// Для известной версии хеш файла sha256.txt проверен вручную 2026-12-19.
+		if u.NewValue == "v1.76.0" && !strings.HasPrefix(u.NewDigest, "48e212bf9472") {
+			t.Errorf("v1.76.0: хеш %s, ожидался 48e212bf9472…", u.NewDigest)
+		}
+		return
+	}
+	t.Fatalf("buf не извлечён: %+v", flat)
+}
+
+// Отрицательный случай: строка между version и checksums_sha256 ломает пару, и расхождение видно по счётчикам.
+func TestRenovateToolsetPairBroken(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	text := readFile(t, filepath.Join(root, "internal", "fixtures", "testdata", "toolset-old-pair", "manifest.yaml"))
+	broken := strings.Replace(text, "\n    checksums_sha256:", "\n    repo_note: x\n    checksums_sha256:", 1)
+	if broken == text {
+		t.Fatal("фикстура не содержит checksums_sha256")
+	}
+	writeFile(t, filepath.Join(repo, "toolset/manifest.yaml"), broken)
+	flat := extractDeps(t, repo)
+	got := map[string]int{}
+	for _, e := range flat {
+		if e.manager == "regex" {
+			got[e.file]++
+		}
+	}
+	files := []string{"toolset/manifest.yaml"}
+	if len(regexCountMismatches(files, map[string]string{files[0]: broken}, got)) != 1 {
+		t.Errorf("разорванная пара не обнаружена: извлечено %d", got[files[0]])
+	}
 }
