@@ -11,38 +11,88 @@ env:
 vars:
   # Адреса репозитория ci (GitHub и зеркало GitLab) — единственное место значения по умолчанию.
   CI_REPOS: "https://github.com/a1exv1/go-platform-ci,https://gitlab.com/a1exv1/go-platform-ci"
+  # Адрес вложений выпусков ci (задача ci-install): <адрес>/<тег>/<файл>. Перекрывается переменной
+  # CI_RELEASES_URL — для теста и будущего зеркала выпусков.
+  CI_RELEASES_URL: '{{default "https://github.com/a1exv1/go-platform-ci/releases/download" .CI_RELEASES_URL}}'
 
 tasks:
   ci-install:
     desc: >-
-      Ставит platform-ci в ./.bin: при удалённом include — go install версии из ?ref= адреса include,
-      при локальном (фикстуры самого ci) — go build из рабочей копии
+      Ставит platform-ci в ./.bin: при удалённом include — бинарник из выпуска ci для тега из ?ref=
+      (сверка sha256 по checksums.txt выпуска) или go install, если ссылка не тег или бинарника для
+      платформы нет; при локальном (фикстуры самого ci) — go build из рабочей копии
     run: once
     silent: true
     vars:
-      # У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
-      CI_REF: '{{if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+      # Служебная CI_INSTALL_REF (только для тестов) заменяет ref из ?ref= и включает ветку удалённого
+      # include при локальном. У удалённого include TASKFILE — исходный адрес с ?ref=, а TASKFILE_DIR пуст.
+      CI_REMOTE: '{{if or .CI_INSTALL_REF (not .TASKFILE_DIR)}}true{{end}}'
+      CI_REF: '{{if .CI_INSTALL_REF}}{{.CI_INSTALL_REF}}{{else if not .TASKFILE_DIR}}{{regexFind "[?&]ref=[^&#]+" .TASKFILE | trimPrefix "?" | trimPrefix "&" | trimPrefix "ref="}}{{end}}'
+      # Тег выпуска решается здесь, а не в shell: в Go-регулярке $ — конец всей строки, перевод строки не пройдёт.
+      CI_TAG: '{{if regexMatch "^v[0-9]+\\.[0-9]+\\.[0-9]+$" .CI_REF}}true{{end}}'
     status:
       # Локальный include и include без ref — всегда в cmds (без ref там ошибка).
-      - '{{if or .TASKFILE_DIR (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
+      - '{{if or (not .CI_REMOTE) (not .CI_REF)}}false{{else}}test "$(.bin/platform-ci version 2>/dev/null)" = {{shellQuote .CI_REF}}{{end}}'
     cmds:
       - |
         set -eu
-        {{if not .TASKFILE_DIR}}
-        if [ -z {{shellQuote .CI_REF}} ]; then
+        {{if .CI_REMOTE}}
+        ref={{shellQuote .CI_REF}}
+        if [ -z "$ref" ]; then
           echo "ci-install: include общего Taskfile должен быть git-адресом с ?ref=vX.Y.Z, получено: "{{shellQuote .TASKFILE}} >&2
           exit 1
         fi
         {{end}}
         mkdir -p .bin
-        # Сборка во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
+        # Сборка и скачивание — во временный каталог и mv: параллельные задачи не видят недописанный бинарник.
         tmp=$(mktemp -d "$PWD/.bin/.platform-ci-XXXXXX")
         trap 'rm -rf "$tmp"' EXIT
-        {{if .TASKFILE_DIR -}}
+        {{if not .CI_REMOTE -}}
         go build -C {{shellQuote .TASKFILE_DIR}}/.. -o "$tmp/platform-ci" ./cmd/platform-ci
         {{- else -}}
-        GOBIN="$tmp" go install github.com/a1exv1/go-platform-ci/cmd/platform-ci@{{.CI_REF}} || {
-          echo "ci-install: не удалось поставить platform-ci@"{{shellQuote .CI_REF}}" (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
+        os=$(uname -s | tr '[:upper:]' '[:lower:]')
+        arch=$(uname -m)
+        case $arch in
+          x86_64 | amd64) arch=amd64 ;;
+          aarch64 | arm64) arch=arm64 ;;
+        esac
+        case $os/$arch in
+          linux/amd64 | linux/arm64 | darwin/amd64 | darwin/arm64) reason= ;;
+          *) reason="нет бинарника для $os/$arch" ;;
+        esac
+        {{if not .CI_TAG}}reason="ссылка не тег выпуска"{{end}}
+        if [ -z "$reason" ]; then
+          # Выпуск ci неизменяемый, скачивание без токена. Любой сбой — ошибка, go install не вызывается.
+          name=platform-ci_${os}_${arch}
+          base={{shellQuote .CI_RELEASES_URL}}/$ref
+          # Без --retry: curl 8.14 (macOS) с --retry после 404 или отказа соединения возвращает код 0.
+          for f in checksums.txt "$name"; do
+            curl -fsSL -o "$tmp/$f" "$base/$f" || {
+              echo "ci-install: не удалось скачать $base/$f" >&2
+              exit 1
+            }
+          done
+          want=$(awk -v f="$name" '$2 == f || $2 == "*" f { n++; h = $1 } END { if (n == 1) print h }' "$tmp/checksums.txt")
+          if [ -z "$want" ]; then
+            echo "ci-install: в $base/checksums.txt нет ровно одной строки для $name" >&2
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            got=$(sha256sum "$tmp/$name" | awk '{ print $1 }')
+          else
+            got=$(shasum -a 256 "$tmp/$name" | awk '{ print $1 }')
+          fi
+          if [ "$got" != "$want" ]; then
+            echo "ci-install: sha256 $base/$name не совпадает: ожидался $want (checksums.txt), получен $got" >&2
+            exit 1
+          fi
+          chmod +x "$tmp/$name"
+          mv -f "$tmp/$name" .bin/platform-ci
+          exit 0
+        fi
+        echo "ci-install: platform-ci@$ref — go install ($reason)" >&2
+        GOBIN="$tmp" go install "github.com/a1exv1/go-platform-ci/cmd/platform-ci@$ref" || {
+          echo "ci-install: не удалось поставить platform-ci@$ref (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
           exit 1
         }
         {{- end}}
