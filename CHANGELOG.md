@@ -11,6 +11,7 @@
 - `version-check`: ссылка адаптера принимается в двух формах — `job.workflow_ref` GitHub и ссылка компонента GitLab (`<сервер>/<путь>/<компонент>@<тег, SHA или ветка>`). Допустимые адреса `ci` по умолчанию — оба (GitHub и зеркало GitLab, переменная `CI_REPOS` в `taskfiles/go.yml`); адаптеры `ALLOWED_REPOS` больше не передают. Ломающее для форков: форк `ci` с другим адресом не проходит `version-check`, пока не задан `ALLOWED_REPOS`.
 - `release.yml`: служебные входы `second-ci-url` и `skip-second-ci` — только для выпуска самого `ci` (проверка пайплайна зеркала на SHA выпуска; без проверки в Release добавляется строка «Адаптер GitLab в этой версии не проверен.»).
 - Workflows GitHub выгружают `.ci-out/` артефактом во всех задачах (аддитивно, короткий срок, `if-no-files-found: ignore`).
+- Артефакты `go-library.yml`: `<prefix>test-integration` — теперь весь `.ci-out/`, а не только `junit-integration.xml`; срок хранения `<prefix>test-go<версия>` и `<prefix>test-integration` — 7 дней (был срок по умолчанию). Новые артефакты называются `<prefix><задача>` (`lint`, `vuln`, …) и могут совпасть с артефактами потребителя того же имени в одном запуске — переименуйте свои.
 - Пресеты Renovate: версии Go, образ `docker` и пара `PLATFORM_CI_TASK_VERSION` + `PLATFORM_CI_TASK_SHA256` в `templates/**` и `.gitlab-ci.yml`; ссылки `include: component` обновляет менеджер `gitlabci`; версия компонента, `?ref=` Taskfile и тег пресета — одна группа `go-platform-ci`.
 
 ### Добавлено
@@ -26,6 +27,8 @@
 ### Что сделать руками
 
 - Проекты на GitLab: подключить компоненты ссылкой `component: gitlab.com/a1exv1/go-platform-ci/<имя>@vX.Y.Z` (README, «Подключение на GitLab»); `include: remote` не поддерживается.
+- Проекты на GitLab: задать в `.gitlab-ci.yml` блок `workflow:rules` против двойных пайплайнов ветки и MR (фрагмент — README, «Подключение на GitLab»); не заводить переменную CI `GITLAB_TOKEN` — с ней `release` действует от имени владельца токена.
+- Свой экземпляр GitLab: зеркало `ci` — по пути `a1exv1/go-platform-ci` (вложенное подключение `go-library` в `go-service` идёт на `$CI_SERVER_FQDN/a1exv1/go-platform-ci`).
 - `.gitignore`: добавить `.go/` (кеш модулей и сборки в компонентах GitLab).
 - Форк `ci`: задать `ALLOWED_REPOS` с адресом форка.
 

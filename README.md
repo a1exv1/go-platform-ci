@@ -4,7 +4,7 @@
 
 Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub и компоненты GitLab только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, а проекты на GitLab подключают компоненты из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` ([подключение](#подключение-на-gitlab)).
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.3.0`), include Taskfile (`?ref=v0.3.0`) и пресет Renovate (`#v0.3.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.4.0`) или, на GitLab, ссылка компонента (`component: …@v0.4.0`), include Taskfile (`?ref=v0.4.0`) и пресет Renovate (`#v0.4.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
 Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
@@ -44,7 +44,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.3.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.4.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -69,7 +69,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.3.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -88,7 +88,7 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.3.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.0
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
@@ -149,7 +149,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.3.0"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.4.0"]
 }
 ```
 
@@ -196,7 +196,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.3.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.4.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -220,7 +220,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.3.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.4.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -236,10 +236,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.3.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.0
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.3.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.4.0
     flatten: true
 
 tasks: {}
@@ -261,7 +261,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.3.0
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.4.0
     permissions:
       contents: read
 ```
@@ -276,7 +276,7 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.3.0"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.4.0"]
   }
   ```
 
@@ -292,6 +292,15 @@ jobs:
 Библиотека:
 
 ```yaml
+# Обязательно: без workflow:rules при открытом MR каждый push создаёт два пайплайна — ветки и MR
+# (компоненты своего workflow не задают). Последнее правило оставляет теги, расписание и ручной запуск.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - when: always
+
 include:
   - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.4.0
 ```
@@ -319,7 +328,8 @@ include:
 - Входы такие же, как у workflows (`go-versions` — массив, а не строка JSON), плюс `stage` (стадия проверок, по умолчанию `test`) и у сервиса `stage-publish` (по умолчанию `deploy`). Стадии стандартные, `stages:` объявлять не нужно; выпуск стоит в `.post`.
 - `artifact-prefix` на GitLab — префикс имён задач (`library-lint`): так два подключения в одном пайплайне не смешиваются. Потребителю он не нужен.
 - Задача сборки образа без публикации называется `ko-image`, а не `image`: `image` — зарезервированное слово GitLab CI.
-- `go-service` включает `go-library` вложенным `include: component`. Адрес вложенного подключения зашит — `gitlab.com/a1exv1/go-platform-ci`, поэтому так работает только путь через gitlab.com. **Свой экземпляр GitLab — зеркалируйте проект** и подключайте из своего зеркала оба компонента, `go-library` и `go-service`.
+- Блок `workflow:rules` из примера обязателен (в примерах сервиса и выпуска он подразумевается): компоненты своего `workflow` не задают, а их задачи заканчиваются правилом `when: on_success`, поэтому без него при открытом MR push запускает пайплайн ветки и пайплайн MR одновременно (документация GitLab, «Avoid duplicate pipelines»). Свой `workflow:rules` в проекте — оставьте правило с `$CI_OPEN_MERGE_REQUESTS`.
+- `go-service` включает `go-library` вложенным `include: component` с адресом `$CI_SERVER_FQDN/a1exv1/go-platform-ci` — с того же сервера, где идёт пайплайн. **Свой экземпляр GitLab — зеркалируйте проект по тому же пути `a1exv1/go-platform-ci`** (группа `a1exv1`, проект `go-platform-ci`) и подключайте компоненты из своего зеркала; при другом пути вложенное подключение не найдётся.
 
 Правило публикации образа (`image-publish`; `ko-image` — его отрицание): образ публикуется, если вход `publish` равен `true`, пайплайн запущен событием `push`, `web` или `api` (не MR и не расписанием), а ref — ветка `main` или тег `v*`. В остальных случаях образ только собирается. Публикация стоит в стадии `deploy` и ждёт все проверки; вход в реестр проекта делает `platform-ci registry-login` (`CI_REGISTRY`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`, пароль — через stdin). Образ — только `linux/amd64`. Деплою образ отдают переменные dotenv `PLATFORM_CI_IMAGE` и `PLATFORM_CI_BUILD_VERSION` (`needs` с `artifacts: true`).
 
@@ -328,15 +338,16 @@ include:
 - Раннер `linux/amd64`. Task ставится из архива релиза с проверкой sha256 для `linux_amd64`; на другой архитектуре задача падает на проверке хеша (строка `uname -m` в журнале называет архитектуру).
 - **Privileged-раннер** нужен двум задачам: `ko-image` (сборка без публикации грузит образ в Docker) и `integration` (testcontainers). Обе подключают сервис `docker:dind` (образ закреплён, TLS выключен) и требуют раннер с доступом к сервису по сети. Остальным задачам, в том числе публикации образа, Docker не нужен.
 - Исходящий доступ: `github.com` (удалённый Taskfile по `?ref=`, архив Task, `go install` CLI), `proxy.golang.org`, `sum.golang.org`.
-- Кеш модулей и сборки — `.go/` в каталоге проекта (ключ — `go.sum`); каталог добавляется в `.gitignore` вместе с `.ci-out/` (см. [`.gitignore`](#gitignore)).
+- Кеш модулей и сборки — `.go/` в каталоге проекта (ключ — все `go.sum` репозитория; пишет его только задача `lint`, остальные читают); каталог добавляется в `.gitignore` вместе с `.ci-out/` (см. [`.gitignore`](#gitignore)).
 - Защитите `main` и теги `v*` (Allowed to create — Maintainers): задача `release` создаёт тег токеном задачи с правами запустившего её пользователя.
+- Не заводите переменную CI `GITLAB_TOKEN` в проекте (и в группе): `platform-ci` берёт токен GitLab в порядке `GITLAB_TOKEN`, затем `CI_JOB_TOKEN`, поэтому с такой переменной задача `release` создаёт тег и релиз от имени владельца этого токена, а не запустившего её пользователя. Токену своего `renovate-runner` дайте другое имя.
 - Упавшая проверка с `allow_failure: true` выпуск не блокирует: `release` стоит в `.post` без `needs` и пропускается только при упавшей или отменённой обязательной проверке.
 
 ### Остальные файлы
 
 - `Taskfile.yml`, `.golangci.local.yml`, `LICENSE` — как у проекта на GitHub; версия в `?ref=` совпадает с версией компонента (`version-check` сверяет ссылку компонента — тег, SHA или ветку — с `?ref=`).
 - `renovate.json` — тот же пресет `github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z`. Ссылки на компоненты, `?ref=` и тег пресета обновляются одним запросом (раздел [«Пресеты Renovate»](#пресеты-renovate)).
-- Renovate на GitLab Free: приложение Mend для GitLab.com требует платного GitLab, поэтому нужен свой [`renovate-runner`](https://gitlab.com/renovate-bot/renovate-runner) по расписанию пайплайна. Токен — scope `api`, роль Developer; `RENOVATE_GITHUB_COM_TOKEN` — токен github.com только на чтение (для пресета с GitHub).
+- Renovate на GitLab Free: приложение Mend для GitLab.com требует платного GitLab, поэтому нужен свой [`renovate-runner`](https://gitlab.com/renovate-bot/renovate-runner) по расписанию пайплайна. Токен — scope `api`, роль Developer, в переменной CI с собственным именем (например `RENOVATE_TOKEN`), а не `GITLAB_TOKEN`; `RENOVATE_GITHUB_COM_TOKEN` — токен github.com только на чтение (для пресета с GitHub).
 - Выпуск: раздел `## [X.Y.Z] - <дата UTC>` и ссылки внизу CHANGELOG попадают в `main` через MR, пайплайн `main` зелёный, затем запуск ручной задачи `release` с `VERSION=vX.Y.Z`. Ссылки CHANGELOG принимаются в формах GitLab (`/-/compare/`, `/-/releases/`, `/-/tags/`).
 
 ## Перенос проекта между GitHub и GitLab
@@ -509,7 +520,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `deps-outdated` | какие зависимости можно обновить (`go list -m -u all`) |
 | `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go` — и пишет `.ci-out/integration.env`; код всегда 0 |
 
-| Переменная | Значение в v0.3.0 | Назначение |
+| Переменная | Значение в v0.4.0 | Назначение |
 |---|---|---|
 | `GOTESTSUM_VERSION` | `v1.13.0` | версия gotestsum |
 | `GOVULNCHECK_VERSION` | `v1.11.0` | версия govulncheck |
@@ -761,6 +772,7 @@ gh workflow run release-ci.yml --ref main -f version=vX.Y.Z
 
 Если после создания тега на GitHub что-то не удалось, ничего не откатывайте: тег на GitHub остаётся, а зеркало догоняют вручную.
 
+- Не удался `dispatch` (запуск `ci.yml` на теге) — задача `mirror` пропущена: выполните `task mirror-push REF=refs/tags/vX.Y.Z` и `task mirror-verify TAG=vX.Y.Z` вручную (ключ — как в следующем пункте).
 - Не удалась отправка или сверка тега (шаг 5): `GITLAB_MIRROR_SSH_KEY=… task mirror-push REF=refs/tags/vX.Y.Z`, затем `task mirror-verify TAG=vX.Y.Z`. Отправка повторяема. Ключ — закрытая часть ключа развёртывания; инструмент пишет его во временный файл с правами `0600` и удаляет.
 - Не удалась задача каталога в зеркале (шаг 6): повторите задачу `catalog-release` (или весь пайплайн тега) в зеркале, когда тег уже там.
 
