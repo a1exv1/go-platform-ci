@@ -1,0 +1,5 @@
+version: "3"
+includes:
+  go:
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.3.0
+    flatten: true

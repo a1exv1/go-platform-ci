@@ -1,0 +1,1 @@
+{ "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.3.0"] }

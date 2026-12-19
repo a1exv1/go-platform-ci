@@ -152,6 +152,8 @@ linters:
 
 Пресеты лежат в каталоге `renovate/`, поэтому путь — `//renovate/<имя>`, а тег — после `#`. Нужно приложение [Mend Renovate](https://github.com/apps/renovate) на репозитории.
 
+Проекты на GitLab: ссылку на компонент (`component: gitlab.com/a1exv1/go-platform-ci/<имя>@vX.Y.Z`) обновляет встроенный менеджер `gitlabci` (источник `gitlab-tags`; файлы — `.gitlab-ci.yml` и `.gitlab/**/*.yml`). Версия компонента, `?ref=` в Taskfile и тег пресета входят в одну группу `go-platform-ci` и обновляются одним запросом. В компонентах и `.gitlab-ci.yml` Renovate также ведёт версии Go, образ `docker` и пару `PLATFORM_CI_TASK_VERSION` + `PLATFORM_CI_TASK_SHA256` (версия и хеш Task меняются вместе).
+
 ### `.gitignore`
 
 ```gitignore

@@ -4,6 +4,9 @@
   "extends": ["config:recommended", ":configMigration"],
   "minimumReleaseAge": "3 days",
   "postUpdateOptions": ["gomodTidy"],
+  "gitlabci": {
+    "managerFilePatterns": ["/(^|/)\\.gitlab-ci\\.ya?ml$/", "/(^|/)\\.gitlab/.+\\.ya?ml$/"]
+  },
   "customManagers": [
     {
       "description": "Версии инструментов в строке вида KEY: \"v1.2.3\" # renovate: datasource=<...> depName=<...> (Taskfile, workflows); для datasource=docker значение — образ:тег, версией считается тег",
@@ -11,12 +14,28 @@
       "managerFilePatterns": [
         "/^taskfiles/.+\\.ya?ml$/",
         "/^\\.github/workflows/.+\\.ya?ml$/",
-        "/^Taskfile\\.ya?ml$/"
+        "/^Taskfile\\.ya?ml$/",
+        "/^templates/.+\\.ya?ml$/",
+        "/(^|/)\\.gitlab-ci\\.ya?ml$/"
       ],
       "matchStrings": [
-        "(?:^|\\n)[ \\t]*[\\w-]+\\s*[:=]\\s*[\"']?(?<currentValue>[^\"'\\s#:]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>[\\w-]+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>[\\w-]+))?",
-        "(?:^|\\n)[ \\t]*[\\w-]+\\s*[:=]\\s*[\"']?[^\"'\\s#]*:(?<currentValue>[^\"'\\s#:/]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>docker)\\s+depName=(?<depName>\\S+)"
+        "(?:^|\\n)[ \\t]*[\\w-]+\\s*[:=]\\s*[\"']?(?<currentValue>[^\"'\\s#:]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>(?:[^\\sg][\\w-]*|g[^\\si][\\w-]*|g|gi[^\\st][\\w-]*|gi|git[^\\sh][\\w-]*|git|gith[^\\su][\\w-]*|gith|githu[^\\sb][\\w-]*|githu|github[^\\s-][\\w-]*|github|github-[^\\sr][\\w-]*|github-|github-r[^\\se][\\w-]*|github-r|github-re[^\\sl][\\w-]*|github-re|github-rel[^\\se][\\w-]*|github-rel|github-rele[^\\sa][\\w-]*|github-rele|github-relea[^\\ss][\\w-]*|github-relea|github-releas[^\\se][\\w-]*|github-releas|github-release[^\\s-][\\w-]*|github-release|github-release-[^\\sa][\\w-]*|github-release-))\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>[\\w-]+))?",
+        "(?:^|\\n)[ \\t]*[\\w-]+\\s*[:=]\\s*[\"']?[^\"'\\s#]*:(?<currentValue>[^\"'\\s#:/]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>docker)\\s+depName=(?<depName>\\S+)",
+        "(?:^|\\n)[ \\t]*-[ \\t]+[\"']?(?<currentValue>[^\"'\\s#:]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>(?:[^\\sg][\\w-]*|g[^\\si][\\w-]*|g|gi[^\\st][\\w-]*|gi|git[^\\sh][\\w-]*|git|gith[^\\su][\\w-]*|gith|githu[^\\sb][\\w-]*|githu|github[^\\s-][\\w-]*|github|github-[^\\sr][\\w-]*|github-|github-r[^\\se][\\w-]*|github-r|github-re[^\\sl][\\w-]*|github-re|github-rel[^\\se][\\w-]*|github-rel|github-rele[^\\sa][\\w-]*|github-rele|github-relea[^\\ss][\\w-]*|github-relea|github-releas[^\\se][\\w-]*|github-releas|github-release[^\\s-][\\w-]*|github-release|github-release-[^\\sa][\\w-]*|github-release-))\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>[\\w-]+))?",
+        "(?:^|\\n)[ \\t]*-[ \\t]+[\"']?[^\"'\\s#]*:(?<currentValue>[^\"'\\s#:/]+)[\"']?\\s*#\\s*renovate:\\s*datasource=(?<datasource>docker)\\s+depName=(?<depName>\\S+)"
       ]
+    },
+    {
+      "description": "Версия и sha256 архива Task в компонентах и .gitlab-ci.yml (PLATFORM_CI_TASK_VERSION + PLATFORM_CI_TASK_SHA256 на соседних строках): одно обновление меняет оба значения",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^templates/.+\\.ya?ml$/",
+        "/(^|/)\\.gitlab-ci\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "PLATFORM_CI_TASK_VERSION:\\s*[\"']?(?<currentValue>[^\"'\\s#]+)[\"']?\\s*#\\s*renovate:\\s*datasource=github-release-attachments\\s+depName=(?<depName>\\S+)\\s*\\n\\s*PLATFORM_CI_TASK_SHA256:\\s*[\"']?(?<currentDigest>[0-9a-f]{64})[\"']?"
+      ],
+      "datasourceTemplate": "github-release-attachments"
     },
     {
       "description": "Версия ci в include удалённого Taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/<файл>.yml?ref=vX.Y.Z",
@@ -61,7 +80,7 @@
     },
     {
       "description": "Task: теги go-task/task с префиксом v (v3.55.0), а в workflows версия без него (3.55.0)",
-      "matchDatasources": ["github-releases"],
+      "matchDatasources": ["github-releases", "github-release-attachments"],
       "matchPackageNames": ["go-task/task"],
       "extractVersion": "^v(?<version>\\d+\\.\\d+\\.\\d+)$"
     },
@@ -71,7 +90,8 @@
       "groupName": "golangci-lint"
     },
     {
-      "description": "ci: вызовы workflow, ?ref= в Taskfile и тег пресета — одним обновлением",
+      "description": "ci: вызовы workflow, ?ref= в Taskfile, тег пресета и компоненты GitLab — одним обновлением",
+      "matchDatasources": ["github-tags", "gitlab-tags"],
       "matchPackageNames": ["a1exv1/go-platform-ci"],
       "groupName": "go-platform-ci"
     }
