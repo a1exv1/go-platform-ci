@@ -227,8 +227,10 @@ tasks:
     cmds:
       - go generate ./...
       - git diff --exit-code
+      # .go/ в корне репозитория — кеш модулей и сборки компонентов GitLab: не результат go generate,
+      # даже если его нет в .gitignore.
       - |
-        untracked=$(git ls-files --others --exclude-standard)
+        untracked=$(git ls-files --others --exclude-standard -- ':(top,exclude).go')
         if [ -n "$untracked" ]; then
           echo "go generate создал неотслеживаемые файлы:" >&2
           echo "$untracked" >&2

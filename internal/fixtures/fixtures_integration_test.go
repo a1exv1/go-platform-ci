@@ -313,6 +313,28 @@ func TestFixtureIgnoresGoCache(t *testing.T) {
 			expect(t, true, out, err)
 		})
 	}
+	// Потребитель забыл .go/ в .gitignore: generate-check всё равно не считает кеш новыми файлами,
+	// а настоящий неотслеживаемый файл по-прежнему находит.
+	t.Run("generate-check без .go/ в .gitignore", func(t *testing.T) {
+		writeFile(t, filepath.Join(c, ".gitignore"), ".bin/\n.golangci.yml\n.ci-out/\n.task/\n")
+		// Только .gitignore: gitCommit (add -A) закоммитил бы и .go/.
+		for _, args := range [][]string{{"add", ".gitignore"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "gitignore without .go"}} {
+			if out, err := run(t, c, nil, "git", args...); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		if out, _ := run(t, c, nil, "git", "status", "--porcelain", "--untracked-files=all"); !strings.Contains(out, ".go/") {
+			t.Fatalf(".go/ не виден git как неотслеживаемый — проверка ничего не проверяет:\n%s", out)
+		}
+		out, err := task(t, c, "generate-check")
+		expect(t, true, out, err)
+		writeFile(t, filepath.Join(c, "new.txt"), "x\n")
+		out, err = task(t, c, "generate-check")
+		expect(t, false, out, err)
+		if !strings.Contains(out, "new.txt") || strings.Contains(out, ".go/") {
+			t.Fatalf("ожидался только new.txt среди новых файлов:\n%s", tail(out, 20))
+		}
+	})
 }
 
 func TestFixtureService(t *testing.T) {
