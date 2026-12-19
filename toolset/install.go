@@ -193,6 +193,21 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 	return bin, nil
 }
 
+// Installed сообщает без сети, стоит ли проверенный бинарник инструмента:
+// файл на месте, а .verified совпадает с манифестом. Для инструмента
+// без бинарника под платформу — false.
+func (i *Installer) Installed(t Tool) bool {
+	if t.checkPathParts() != nil || i.Dir == "" {
+		return false
+	}
+	goos, goarch := i.platform()
+	r, err := t.Resolve(goos, goarch)
+	if err != nil || r.FromSource {
+		return false
+	}
+	return verified(filepath.Join(i.Dir, t.Name, t.Version), t, r)
+}
+
 // place переименовывает готовый tmp в target под блокировкой <dir>/<имя>/.lock.
 // Если target уже проверен (его поставила параллельная задача), используется он.
 // Устаревший target (другой хеш при той же версии) убирается в сторону и

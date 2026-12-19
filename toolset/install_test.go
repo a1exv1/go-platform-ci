@@ -818,3 +818,38 @@ func TestNoTokenSent(t *testing.T) {
 		t.Fatalf("передан заголовок Authorization: %v", bad)
 	}
 }
+
+func TestInstalled(t *testing.T) {
+	f := newFakeRelease(t)
+	tool := okTool(t, f)
+	dir := t.TempDir()
+	in := f.installer(dir)
+	if in.Installed(tool) {
+		t.Fatal("до установки Installed = true")
+	}
+	if _, err := in.Install(context.Background(), tool); err != nil {
+		t.Fatal(err)
+	}
+	if !in.Installed(tool) {
+		t.Fatal("после установки Installed = false")
+	}
+	// Перевыпуск: другой хеш файла сумм при той же версии — не установлен.
+	stale := tool
+	stale.ChecksumsSHA256 = strings.Repeat("a", 64)
+	if in.Installed(stale) {
+		t.Fatal("Installed = true при другом checksums_sha256")
+	}
+	tools, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gv, _ := Find(tools, "govulncheck")
+	if in.Installed(gv) {
+		t.Fatal("Installed = true для инструмента только из исходников")
+	}
+	bad := tool
+	bad.Name = "../x"
+	if in.Installed(bad) {
+		t.Fatal("Installed = true для небезопасного имени")
+	}
+}

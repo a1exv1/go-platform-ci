@@ -26,15 +26,10 @@ func runRegistryLogin(ctx context.Context, args []string, env Env) int {
 	const cmd = "registry-login"
 	ci := cienv.Detect(env.Getenv)
 	fs := newFlags(cmd, env.Stderr)
-	koVersion := fs.String("ko-version", "", "версия ko для go run (обязательно)")
 	server := fs.String("server", "", "адрес реестра; пусто — CI_REGISTRY в GitLab CI")
 	userEnv := fs.String("user-env", "CI_REGISTRY_USER", "имя переменной окружения с пользователем")
 	passEnv := fs.String("password-env", "CI_REGISTRY_PASSWORD", "имя переменной окружения с паролем")
 	if !parse(fs, args, env.Stderr) {
-		return 2
-	}
-	if *koVersion == "" {
-		fail(env, cmd, "укажите --ko-version")
 		return 2
 	}
 	srv := *server
@@ -54,9 +49,14 @@ func runRegistryLogin(ctx context.Context, args []string, env Env) int {
 		fail(env, cmd, "переменная %s пуста: нет пароля для входа в %s", *passEnv, srv)
 		return 2
 	}
+	ko, err := toolCommand(ctx, env, "ko")
+	if err != nil {
+		fail(env, cmd, "%v", err)
+		return toolExitCode(err)
+	}
 	var out, errb bytes.Buffer
-	err := runToolStdin(ctx, strings.NewReader(pass+"\n"), &out, &errb, "go",
-		"run", "github.com/google/ko@"+*koVersion, "login", srv, "-u", user, "--password-stdin")
+	err = runToolStdin(ctx, strings.NewReader(pass+"\n"), &out, &errb, ko[0],
+		append(ko[1:], "login", srv, "-u", user, "--password-stdin")...)
 	// ko может повторить введённое в своём выводе: пароль вычищается до печати.
 	_, _ = io.WriteString(env.Stdout, scrub(out.String(), pass))
 	_, _ = io.WriteString(env.Stderr, scrub(errb.String(), pass))

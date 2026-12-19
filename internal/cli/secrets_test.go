@@ -24,6 +24,7 @@ func TestCIOutHasNoSecrets(t *testing.T) {
 	write(t, d, "coverage.out", "mode: set\nexample.com/m/a/a.go:1.1,2.2 2 1\n")
 	write(t, d, "go.mod.m", "module example.com/m\n")
 	chdir(t, d)
+	newFakeTools(t, false)
 	out := filepath.Join(d, ".ci-out")
 
 	env := map[string]string{}
@@ -46,7 +47,7 @@ func TestCIOutHasNoSecrets(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"image", []string{"image", "--push", "--ko-version", "v0.19.2"}},
+		{"image", []string{"image", "--push"}},
 		{"release-publish", []string{
 			"release-publish", "--dry-run", "--version", "v0.2.0", "--today", "2026-12-18",
 			"--changelog", filepath.Join(d, "CHANGELOG.md"), "--summary", filepath.Join(out, "summary", "release.md"),
@@ -74,7 +75,7 @@ func TestCIOutHasNoSecrets(t *testing.T) {
 		glEnv[k] = v
 	}
 	glEnv["GITLAB_CI"], glEnv["CI_REGISTRY"], glEnv["CI_REGISTRY_USER"] = "true", "registry.example.com", "gitlab-ci-token"
-	if code, _, _ := run(t, glEnv, "registry-login", "--ko-version", "v0.19.2"); code == 0 {
+	if code, _, _ := run(t, glEnv, "registry-login"); code == 0 {
 		t.Fatal("registry-login: ожидалась ошибка")
 	}
 

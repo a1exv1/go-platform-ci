@@ -38,13 +38,15 @@ var glLogin = map[string]string{
 }
 
 func TestRegistryLogin(t *testing.T) {
+	chdir(t, t.TempDir())
+	newFakeTools(t, false)
 	calls := stubLogin(t, "logged in\n", nil)
-	code, stdout, stderr := run(t, glLogin, "registry-login", "--ko-version", "v0.19.2")
+	code, stdout, stderr := run(t, glLogin, "registry-login")
 	if code != 0 {
 		t.Fatalf("код %d: %s %s", code, stdout, stderr)
 	}
 	c := (*calls)[0]
-	want := []string{"go", "run", "github.com/google/ko@v0.19.2", "login", "registry.example.com", "-u", "gitlab-ci-token", "--password-stdin"}
+	want := []string{toolPath(t, "ko", "v0.19.2"), "login", "registry.example.com", "-u", "gitlab-ci-token", "--password-stdin"}
 	if !slices.Equal(c.args, want) {
 		t.Fatalf("args %q, want %q", c.args, want)
 	}
@@ -62,22 +64,26 @@ func TestRegistryLogin(t *testing.T) {
 }
 
 func TestRegistryLoginCustomEnv(t *testing.T) {
+	chdir(t, t.TempDir())
+	newFakeTools(t, false)
 	calls := stubLogin(t, "", nil)
 	env := map[string]string{"MY_USER": "u", "MY_PASS": "p"}
-	code, _, stderr := run(t, env, "registry-login", "--ko-version", "v1", "--server", "r.io", "--user-env", "MY_USER", "--password-env", "MY_PASS")
+	code, _, stderr := run(t, env, "registry-login", "--server", "r.io", "--user-env", "MY_USER", "--password-env", "MY_PASS")
 	if code != 0 {
 		t.Fatalf("код %d: %s", code, stderr)
 	}
 	c := (*calls)[0]
-	want := []string{"go", "run", "github.com/google/ko@v1", "login", "r.io", "-u", "u", "--password-stdin"}
+	want := []string{toolPath(t, "ko", "v0.19.2"), "login", "r.io", "-u", "u", "--password-stdin"}
 	if !slices.Equal(c.args, want) || c.stdin != "p\n" {
 		t.Fatalf("%+v, want args %q", c, want)
 	}
 }
 
 func TestRegistryLoginScrubsKoOutput(t *testing.T) {
+	chdir(t, t.TempDir())
+	newFakeTools(t, false)
 	stubLogin(t, "error: bad credentials s3cr3t-pass echoed\n", errors.New("exit status 1"))
-	code, stdout, stderr := run(t, glLogin, "registry-login", "--ko-version", "v0.19.2")
+	code, stdout, stderr := run(t, glLogin, "registry-login")
 	if code != 1 {
 		t.Fatalf("код %d", code)
 	}
@@ -90,16 +96,19 @@ func TestRegistryLoginScrubsKoOutput(t *testing.T) {
 }
 
 func TestRegistryLoginArgs(t *testing.T) {
+	chdir(t, t.TempDir())
+	newFakeTools(t, false)
 	calls := stubLogin(t, "", nil)
 	empty := with(glLogin, "CI_REGISTRY_PASSWORD", "")
-	if code, _, stderr := run(t, empty, "registry-login", "--ko-version", "v1"); code != 2 || !strings.Contains(stderr, "CI_REGISTRY_PASSWORD") {
+	if code, _, stderr := run(t, empty, "registry-login"); code != 2 || !strings.Contains(stderr, "CI_REGISTRY_PASSWORD") {
 		t.Fatalf("пустой пароль: код %d, %q", code, stderr)
 	}
-	if code, _, stderr := run(t, map[string]string{"CI_REGISTRY_USER": "u", "CI_REGISTRY_PASSWORD": "p"}, "registry-login", "--ko-version", "v1"); code != 2 || !strings.Contains(stderr, "задайте --server или запустите в GitLab CI") {
+	if code, _, stderr := run(t, map[string]string{"CI_REGISTRY_USER": "u", "CI_REGISTRY_PASSWORD": "p"}, "registry-login"); code != 2 || !strings.Contains(stderr, "задайте --server или запустите в GitLab CI") {
 		t.Fatalf("без сервера: код %d, %q", code, stderr)
 	}
-	if code, _, _ := run(t, glLogin, "registry-login"); code != 2 {
-		t.Fatalf("без --ko-version: код %d", code)
+	// --ko-version убран в v0.5: версия ko — в манифесте toolset.
+	if code, _, stderr := run(t, glLogin, "registry-login", "--ko-version", "v0.19.2"); code != 2 || !strings.Contains(stderr, "ko-version") {
+		t.Fatalf("--ko-version: код %d %q", code, stderr)
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("ko запущен при ошибке аргументов: %v", *calls)

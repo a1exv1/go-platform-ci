@@ -36,6 +36,7 @@ func commands() []Command {
 		{Name: "release-publish", Summary: "создать тег и релиз после повторной проверки (--dry-run — без изменений)", Run: runReleasePublish},
 		{Name: "release-notes", Summary: "текст раздела версии из CHANGELOG", Run: runReleaseNotes},
 		{Name: "test-report", Summary: "сводка Markdown и Cobertura по итогам тестов", Run: runTestReport},
+		{Name: "tool", Summary: "поставить и запустить инструмент из манифеста: run, install, path, list", Run: runToolCmd},
 		{Name: "version-check", Summary: "версия адаптера = ?ref= в include общих Taskfile", Run: runVersionCheck},
 		{Name: "version", Summary: "версия platform-ci", Run: runVersion},
 	}
