@@ -44,7 +44,7 @@ func TestRuntime(t *testing.T) {
 
 // README: таблицы раздела «Контракт .ci-out/» и ключи platform-ci env раздела «CLI platform-ci».
 type readmeContract struct {
-	files   map[string]string          // файл → задача
+	files   map[string][]string        // файл → задачи Taskfile (строк файла в таблице может быть несколько)
 	keys    map[string]map[string]bool // файл *.env → ключи
 	envKeys map[string]bool            // ключи platform-ci env
 }
@@ -65,7 +65,7 @@ func section(t *testing.T, readme, title string) string {
 // tableRows — строки таблиц Markdown (без заголовка и разделителя): ячейки с кодом в `…`.
 func tableRows(body string) [][][]string {
 	var rows [][][]string
-	for _, l := range strings.Split(body, "\n") {
+	for l := range strings.SplitSeq(body, "\n") {
 		if !strings.HasPrefix(l, "|") || strings.HasPrefix(l, "|---") {
 			continue
 		}
@@ -91,7 +91,7 @@ func parseReadme(t *testing.T) readmeContract {
 		t.Fatal(err)
 	}
 	readme := string(b)
-	rc := readmeContract{files: map[string]string{}, keys: map[string]map[string]bool{}, envKeys: map[string]bool{}}
+	rc := readmeContract{files: map[string][]string{}, keys: map[string]map[string]bool{}, envKeys: map[string]bool{}}
 	for _, row := range tableRows(section(t, readme, "Контракт `.ci-out/`")) {
 		if len(row) < 2 || len(row[1]) == 0 {
 			continue
@@ -106,7 +106,7 @@ func parseReadme(t *testing.T) readmeContract {
 			}
 			continue
 		}
-		rc.files[file] = row[1][0]
+		rc.files[file] = append(rc.files[file], row[1][0])
 	}
 	for _, row := range tableRows(section(t, readme, "CLI `platform-ci`")) {
 		if strings.HasPrefix(row[0][0], "PLATFORM_CI_") {
@@ -124,8 +124,21 @@ var notFixtureTasks = map[string]string{
 	"release-publish": "выпуск — не задача фикстур (release.yml проверяется выпуском самого ci)",
 }
 
+// goldenTaskTasks — задача эталона (задача CI, имя артефакта) → задачи Taskfile из столбца «Задача»
+// таблицы README, которые она выполняет. В таблице нет столбца фикстуры, поэтому сверка — по паре
+// (задача, файл), а не по фикстуре.
+var goldenTaskTasks = map[string][]string{
+	"lint":             {"lint"},
+	"test":             {"test"},
+	"test-integration": {"has-integration", "test-integration"},
+	"proto":            {"proto-breaking"},
+	"image":            {"image"},
+	"platform-upgrade": {"platform-upgrade"},
+}
+
 // TestGoldenMatchesREADME — эталон не третья копия контракта: всё из эталона есть в таблице
-// README, а каждый файл таблицы для задач фикстур и каждый ключ — в эталоне.
+// README у той же задачи, а каждая пара (задача, файл) таблицы для задач фикстур и каждый ключ —
+// в эталоне.
 func TestGoldenMatchesREADME(t *testing.T) {
 	golden, err := ParseFile(goldenPath)
 	if err != nil {
@@ -147,18 +160,37 @@ func TestGoldenMatchesREADME(t *testing.T) {
 			}
 			goldenKeys[e.Path+" "+e.Key] = true
 		default:
-			if _, ok := rc.files[e.Path]; !ok {
+			readmeTasks, ok := rc.files[e.Path]
+			if !ok {
 				t.Errorf("эталон, строка %d: файла %s нет в таблице контракта README", e.Line, e.Path)
+				break
+			}
+			tasks, known := goldenTaskTasks[e.Task]
+			if !known {
+				t.Errorf("эталон, строка %d: задача %s не сопоставлена с задачами Taskfile (goldenTaskTasks)", e.Line, e.Task)
+				break
+			}
+			matched := false
+			for _, tk := range tasks {
+				if slices.Contains(readmeTasks, tk) {
+					inGolden[tk+" "+e.Path] = true
+					matched = true
+				}
+			}
+			if !matched {
+				t.Errorf("эталон, строка %d: файл %s у задачи %s (Taskfile: %v), а в README — у задач %v", e.Line, e.Path, e.Task, tasks, readmeTasks)
 			}
 			inGolden[e.Path] = true
 		}
 	}
-	for file, task := range rc.files {
-		if _, skip := notFixtureTasks[task]; skip {
-			continue
-		}
-		if !inGolden[file] {
-			t.Errorf("README: файл %s (задача %s) есть в таблице, но нет в эталоне", file, task)
+	for file, tasks := range rc.files {
+		for _, task := range tasks {
+			if _, skip := notFixtureTasks[task]; skip {
+				continue
+			}
+			if !inGolden[task+" "+file] {
+				t.Errorf("README: файл %s задачи %s есть в таблице, но нет в эталоне у задачи, выполняющей %s", file, task, task)
+			}
 		}
 	}
 	for file, keys := range rc.keys {
@@ -180,6 +212,7 @@ func TestParse(t *testing.T) {
 # комментарий
 fx lint a.sarif
 fx proto summary/p.md?
+only:github fx it i.env # только GitHub
 only:github fx it i.env PLATFORM_CI_X # только GitHub
 - env stdout PLATFORM_CI_HOST
 `))
@@ -189,8 +222,9 @@ only:github fx it i.env PLATFORM_CI_X # только GitHub
 	want := []Entry{
 		{Fixture: "fx", Task: "lint", Path: "a.sarif", Line: 3},
 		{Fixture: "fx", Task: "proto", Path: "summary/p.md", Optional: true, Line: 4},
-		{Only: "github", Reason: "только GitHub", Fixture: "fx", Task: "it", Path: "i.env", Key: "PLATFORM_CI_X", Line: 5},
-		{Fixture: EnvFixture, Task: EnvTask, Path: EnvPath, Key: "PLATFORM_CI_HOST", Line: 6},
+		{Only: "github", Reason: "только GitHub", Fixture: "fx", Task: "it", Path: "i.env", Line: 5},
+		{Only: "github", Reason: "только GitHub", Fixture: "fx", Task: "it", Path: "i.env", Key: "PLATFORM_CI_X", Line: 6},
+		{Fixture: EnvFixture, Task: EnvTask, Path: EnvPath, Key: "PLATFORM_CI_HOST", Line: 7},
 	}
 	if !slices.Equal(g, want) {
 		t.Fatalf("Parse:\n%+v\nwant\n%+v", g, want)
@@ -206,6 +240,9 @@ only:github fx it i.env PLATFORM_CI_X # только GitHub
 		"- env a.md PLATFORM_CI_X":  "ключи platform-ci env",
 		"Fx t a.md":                 "строчные",
 		"fx t a.md\nfx t a.md":      "повтор строки 1",
+		"fx t a.env PLATFORM_CI_X":  "у ключа PLATFORM_CI_X нет строки файла «fx t a.env»",
+		"fx t a.env\nonly:github fx t a.env PLATFORM_CI_X # r": "нет строки файла «only:github fx t a.env»",
+		"fx t a.env\nfx u a.env PLATFORM_CI_X":                 "нет строки файла «fx u a.env»",
 	}
 	for src, want := range bad {
 		if _, err := Parse(strings.NewReader(src)); err == nil || !strings.Contains(err.Error(), want) {

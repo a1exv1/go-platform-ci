@@ -124,7 +124,24 @@ func Parse(r io.Reader) ([]Entry, error) {
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("эталон: %w", err)
 	}
+	// Строка ключа требует строки файла с теми же only, фикстурой, задачей и путём: иначе ключ
+	// проверялся бы у файла, которого эталон не ждёт (или ждёт в другой задаче).
+	for _, e := range out {
+		if e.Key == "" || e.Task == EnvTask {
+			continue
+		}
+		if _, ok := seen[strings.Join([]string{e.Only, e.Fixture, e.Task, e.Path, ""}, " ")]; !ok {
+			return nil, fmt.Errorf("строка %d: у ключа %s нет строки файла «%s%s %s %s»", e.Line, e.Key, onlyPrefix(e.Only), e.Fixture, e.Task, e.Path)
+		}
+	}
 	return out, nil
+}
+
+func onlyPrefix(ci string) string {
+	if ci == "" {
+		return ""
+	}
+	return "only:" + ci + " "
 }
 
 // ParseFile читает эталон из файла.
@@ -404,7 +421,7 @@ func envKeys(path string) (map[string]bool, error) {
 		return nil, fmt.Errorf("чтение: %w", err)
 	}
 	out := map[string]bool{}
-	for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+	for l := range strings.SplitSeq(strings.TrimRight(string(b), "\n"), "\n") {
 		if k, _, ok := strings.Cut(l, "="); ok {
 			out[k] = true
 		}

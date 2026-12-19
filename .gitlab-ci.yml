@@ -51,6 +51,14 @@ upgrade:
   rules:
     - if: $CI_COMMIT_TAG == null
 
+# Задачи Go в корне репозитория (contract, release-notes): общая .platform-ci-go компонентов
+# с одной версией Go.
+.ci-root-go:
+  extends: .platform-ci-go
+  variables:
+    PLATFORM_CI_GO_VERSION: "1.27.5" # renovate: datasource=golang-version depName=golang
+    PLATFORM_CI_WORKING_DIRECTORY: .
+
 # Контрактный тест в самопроверке (ADR 0005, решение 5) — тот же Go-тест, что в задаче contract
 # ci.yml. needs с artifacts распаковывает .ci-out/ всех задач фикстуры в один каталог
 # tests/<фикстура>/.ci-out/, поэтому на GitLab сравнение — по объединению задач фикстуры, а не по
@@ -59,11 +67,8 @@ upgrade:
 # image-publish в зависимости от ветки (optional). Задачи service-integration нет: у сервиса нет
 # *_integration_test.go (rules:exists).
 contract:
-  extends: .platform-ci-go
+  extends: .ci-root-go
   stage: .post
-  variables:
-    PLATFORM_CI_GO_VERSION: "1.27.5" # renovate: datasource=golang-version depName=golang
-    PLATFORM_CI_WORKING_DIRECTORY: .
   rules:
     - if: $CI_COMMIT_TAG == null
   needs:
@@ -96,11 +101,8 @@ contract:
 # для существующего тега (тег создаёт GitHub, в зеркало его отправляет задача mirror). В образе
 # glab нет Go, поэтому текст готовит отдельная задача.
 release-notes:
-  extends: .platform-ci-go
+  extends: .ci-root-go
   stage: build
-  variables:
-    PLATFORM_CI_GO_VERSION: "1.27.5" # renovate: datasource=golang-version depName=golang
-    PLATFORM_CI_WORKING_DIRECTORY: .
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
   script:
