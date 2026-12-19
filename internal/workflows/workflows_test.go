@@ -37,6 +37,7 @@ type workflow struct {
 
 type job struct {
 	Uses        string         `yaml:"uses"`
+	If          string         `yaml:"if"`
 	With        map[string]any `yaml:"with"`
 	Needs       any            `yaml:"needs"`
 	Concurrency any            `yaml:"concurrency"`

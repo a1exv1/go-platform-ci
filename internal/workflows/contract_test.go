@@ -239,6 +239,9 @@ func TestAdapterInputs(t *testing.T) {
 		for k := range gl[p].Inputs {
 			g2[k] = true
 		}
+		if len(g1) == 0 || len(g2) == 0 {
+			t.Errorf("%s: не найдено ни одного входа (github %d, gitlab %d) — тест ничего не видит", p, len(g1), len(g2))
+		}
 		for _, e := range symmetry(p, "input", g1, g2) {
 			t.Error(e)
 		}
@@ -347,14 +350,25 @@ func TestToolVersionsMatch(t *testing.T) {
 	// task-version: все workflows и PLATFORM_CI_TASK_VERSION всех компонентов — одно значение.
 	taskVersion := ""
 	for _, p := range components {
-		v, _ := gh[p+".yml"].On.WorkflowCall.Inputs["task-version"].(map[string]any)["default"].(string)
+		tv, ok := gh[p+".yml"].On.WorkflowCall.Inputs["task-version"].(map[string]any)
+		if !ok {
+			t.Fatalf(".github/workflows/%s.yml: нет входа task-version", p)
+		}
+		v, _ := tv["default"].(string)
 		if taskVersion == "" {
 			taskVersion = v
 		}
 		if v == "" || v != taskVersion {
 			t.Errorf("%s.yml: task-version по умолчанию %q, ожидалось %q", p, v, taskVersion)
 		}
-		vars, _ := gl[p].Body[".platform-ci-go"].(map[string]any)["variables"].(map[string]any)
+		hidden, ok := gl[p].Body[".platform-ci-go"].(map[string]any)
+		if !ok {
+			t.Fatalf("templates/%s.yml: нет .platform-ci-go", p)
+		}
+		vars, ok := hidden["variables"].(map[string]any)
+		if !ok {
+			t.Fatalf("templates/%s.yml: нет .platform-ci-go.variables", p)
+		}
 		if vars["PLATFORM_CI_TASK_VERSION"] != taskVersion {
 			t.Errorf("templates/%s.yml: PLATFORM_CI_TASK_VERSION %v, в workflow task-version %q", p, vars["PLATFORM_CI_TASK_VERSION"], taskVersion)
 		}
@@ -392,8 +406,7 @@ func TestToolVersionsMatch(t *testing.T) {
 
 // Правило публикации образа: на GitLab image-publish и отрицание в ko-image — одно и то же
 // выражение; оно повторяет правило GitHub (push|web|api = push и workflow_dispatch, main и теги v*).
-// Сверка с текстом README — вместе с разделом «Перенос проекта» (Task 11).
-func TestPublishRuleMatchesREADME(t *testing.T) {
+func TestPublishRuleSymmetry(t *testing.T) {
 	body := loadComponents(t)["go-service"].Body
 	ruleIf := func(job string, when string) string {
 		j, _ := body["$[[ inputs.artifact-prefix ]]"+job].(map[string]any)
@@ -421,11 +434,16 @@ func TestPublishRuleMatchesREADME(t *testing.T) {
 			t.Errorf("в правиле публикации нет %q: %s", want, pub)
 		}
 	}
-	// GitHub: то же множество событий и ссылок.
-	raw := readRepoFile(t, ".github/workflows/go-service.yml")
+	// GitHub: image-publish — условие публикации, image — его отрицание; оба в jobs go-service.yml.
+	jobs := load(t)["go-service.yml"].Jobs
 	for _, want := range []string{"github.event_name == 'push'", "github.event_name == 'workflow_dispatch'", "refs/heads/main", "refs/tags/v"} {
-		if strings.Count(raw, want) < 2 {
-			t.Errorf("в go-service.yml условие %q должно быть в image и image-publish", want)
+		for _, jn := range []string{"image", "image-publish"} {
+			if !strings.Contains(jobs[jn].If, want) {
+				t.Errorf("go-service.yml: в if задачи %s нет %q: %s", jn, want, jobs[jn].If)
+			}
 		}
+	}
+	if jobs["image"].If == "" || !strings.Contains(jobs["image"].If, "!(inputs.publish") {
+		t.Errorf("go-service.yml: if задачи image должен отрицать условие публикации: %s", jobs["image"].If)
 	}
 }

@@ -132,17 +132,15 @@ func templateErrors(name string, body map[string]any) ([]string, int) {
 
 // TestThinTemplates — тест тонкости компонентов GitLab: в script нет логики.
 func TestThinTemplates(t *testing.T) {
-	total := 0
+	all := loadComponents(t)
 	for _, n := range components {
-		c := loadComponents(t)[n]
-		errs, k := templateErrors(n+".yml", c.Body)
-		total += k
+		errs, k := templateErrors(n+".yml", all[n].Body)
+		if k == 0 {
+			t.Errorf("%s.yml: не проверено ни одной команды — тест ничего не видит", n)
+		}
 		for _, e := range errs {
 			t.Error(e)
 		}
-	}
-	if total == 0 {
-		t.Fatal("не проверено ни одной команды — тест ничего не видит")
 	}
 }
 
