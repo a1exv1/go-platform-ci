@@ -773,3 +773,21 @@ func TestRenovateToolsetPairBroken(t *testing.T) {
 		t.Errorf("разорванная пара не обнаружена: извлечено %d", got[files[0]])
 	}
 }
+
+// Отрицательный случай: запись из исходников принимает только datasource=go; аннотация с другим datasource
+// не извлекается, и расхождение видно по счётчикам.
+func TestRenovateToolsetSourceOnlyGoDatasource(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	text := "tools:\n  - name: x\n    version: v1.0.0 # renovate: datasource=github-releases depName=o/x\n    go_package: example.com/x\n"
+	writeFile(t, filepath.Join(repo, "toolset/manifest.yaml"), text)
+	got := map[string]int{}
+	for _, e := range extractDeps(t, repo) {
+		if e.manager == "regex" {
+			got[e.file]++
+		}
+	}
+	files := []string{"toolset/manifest.yaml"}
+	if len(regexCountMismatches(files, map[string]string{files[0]: text}, got)) != 1 {
+		t.Errorf("аннотация с datasource не go извлечена: %d", got[files[0]])
+	}
+}
