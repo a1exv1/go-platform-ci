@@ -178,6 +178,45 @@ jobs:
           fi
           [ "$UPGRADE" = true ] && [[ "$LATEST" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::platform-upgrade: upgrade=$UPGRADE latest=$LATEST"; exit 1; }
 
+  # Контрактный тест в самопроверке (ADR 0005, решение 5): .ci-out/ задач фикстур (артефакты
+  # library-*, service-* и platform-upgrade) против эталона tests/ci-out.golden — тот же Go-тест,
+  # что в задаче contract .gitlab-ci.yml зеркала. Каждый артефакт — в свой каталог <DIR>/<имя>/.
+  contract:
+    name: contract
+    if: github.event_name != 'workflow_dispatch' || !inputs.simulate-schedule
+    needs: [fixture-library, fixture-service, fixture-upgrade]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: library-*
+          path: ${{ runner.temp }}/ci-out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: service-*
+          path: ${{ runner.temp }}/ci-out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # По имени и в свой каталог: один артефакт по шаблону распаковывается без подкаталога.
+          name: platform-upgrade
+          path: ${{ runner.temp }}/ci-out/platform-upgrade
+      - name: task test-contract
+        env:
+          DIR: ${{ runner.temp }}/ci-out
+        run: task test-contract CI=github DIR="$DIR"
+
   # Адаптер полагается на hashFiles для необязательных файлов .ci-out (каталог в .gitignore,
   # модуль в подкаталоге): проверка, что hashFiles видит такие файлы после checkout.
   hashfiles:
@@ -206,7 +245,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-service, fixture-upgrade, fixture-outputs, hashfiles]
+    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-service, fixture-upgrade, fixture-outputs, contract, hashfiles]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

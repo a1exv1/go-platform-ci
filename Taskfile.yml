@@ -15,6 +15,10 @@ vars:
   ACTIONLINT_VERSION: "v1.7.12" # renovate: datasource=go depName=github.com/rhysd/actionlint
   ZIZMOR_VERSION: "1.33.1" # renovate: datasource=pypi depName=zizmor
   RENOVATE_VERSION: "45.40.1" # renovate: datasource=npm depName=renovate
+  # Зеркало ci на gitlab.com: отправка — по ssh (ключ в секрете GITLAB_MIRROR_SSH_KEY), сверка — по https.
+  MIRROR_SSH_URL: git@gitlab.com:a1exv1/go-platform-ci.git
+  MIRROR_HTTPS_URL: https://gitlab.com/a1exv1/go-platform-ci
+  SOURCE_HTTPS_URL: https://github.com/a1exv1/go-platform-ci
 
 tasks:
   lint-ci:
@@ -32,6 +36,15 @@ tasks:
     cmds:
       - go test -tags integration -count=1 -run 'TestFixture' ./internal/fixtures/
 
+  test-contract:
+    desc: >-
+      Сверка .ci-out/ задач фикстур самопроверки с эталоном tests/ci-out.golden (задача contract в ci.yml
+      и .gitlab-ci.yml). CI — github или gitlab; DIR — каталог артефактов (относительный — от корня репозитория)
+    requires:
+      vars: [CI, DIR]
+    cmds:
+      - go test -count=1 -run 'TestRuntime' ./internal/contract/ -args -ci={{shellQuote .CI}} -dir={{shellQuote .DIR}}
+
   test-renovate:
     desc: Сухой прогон Renovate и статические проверки пресетов (тег renovate; нужны Node.js 24.10+ и сеть)
     cmds:
@@ -41,6 +54,22 @@ tasks:
     desc: Тест тонкости адаптера и статические проверки .github/workflows, которых нет в actionlint и zizmor
     cmds:
       - go test -count=1 ./internal/workflows/
+
+  mirror-push:
+    desc: >-
+      Отправить main или тег выпуска в зеркало на gitlab.com без --force (ключ — в переменной
+      GITLAB_MIRROR_SSH_KEY). REF — refs/heads/main или refs/tags/vX.Y.Z; повтор безопасен
+    requires:
+      vars: [REF]
+    cmds:
+      - go run ./internal/cmd/mirror push --url {{shellQuote .MIRROR_SSH_URL}} --ref {{shellQuote .REF}}
+
+  mirror-verify:
+    desc: Сверить, что тег TAG указывает на один коммит на GitHub и в зеркале
+    requires:
+      vars: [TAG]
+    cmds:
+      - go run ./internal/cmd/mirror verify --tag {{shellQuote .TAG}} --source {{shellQuote .SOURCE_HTTPS_URL}} --mirror {{shellQuote .MIRROR_HTTPS_URL}}
 
   check:
     desc: Всё сразу — линтеры, юнит- и интеграционные тесты, тесты Renovate, проверки workflows

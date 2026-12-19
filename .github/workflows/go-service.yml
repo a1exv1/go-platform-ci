@@ -117,6 +117,15 @@ jobs:
           version: ${{ inputs.task-version }}
       - name: task arch-lint
         run: task --trusted-hosts "$TRUSTED_HOSTS" arch-lint
+      - name: Отчёты артефактом
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}arch-lint
+          path: ${{ inputs.working-directory }}/.ci-out/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   proto:
     name: proto
@@ -152,6 +161,15 @@ jobs:
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/proto-breaking.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/proto-breaking.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Отчёты артефактом
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}proto
+          path: ${{ inputs.working-directory }}/.ci-out/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Сборка без публикации (PR, ветки, publish: false): образ загружается в Docker раннера.
   # Правило публикации — общее с image-publish, здесь — его отрицание.
@@ -193,6 +211,15 @@ jobs:
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/image.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/image.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Отчёты артефактом
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}image
+          path: ${{ inputs.working-directory }}/.ci-out/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Публикация в ghcr.io: только push/workflow_dispatch по main или тегу v* при publish: true. Отдельная задача,
   # чтобы packages: write получала только она (права задачи статичны и не зависят от условий).
@@ -249,3 +276,12 @@ jobs:
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/image.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/image.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Отчёты артефактом
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}image-publish
+          path: ${{ inputs.working-directory }}/.ci-out/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7

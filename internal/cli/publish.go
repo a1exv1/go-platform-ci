@@ -12,6 +12,9 @@ import (
 	"github.com/a1exv1/go-platform-ci/internal/release"
 )
 
+// secondCINote — пометка выпуска, у которого не проверен второй CI.
+const secondCINote = "Адаптер GitLab в этой версии не проверен."
+
 // runReleasePublish создаёт тег и релиз после проверок. Единственная подкоманда, которая пишет на сервер;
 // --dry-run показывает, что было бы создано, и ничего не меняет.
 func runReleasePublish(ctx context.Context, args []string, env Env) int {
@@ -24,6 +27,7 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 	repoURL := fs.String("repo-url", ci.RepoURL(), "адрес репозитория (по умолчанию из окружения CI, вне CI — git remote origin)")
 	sha := fs.String("sha", ci.SHA, "коммит выпуска (по умолчанию из окружения CI, вне CI — HEAD рабочей копии)")
 	dryRun := fs.Bool("dry-run", false, "показать, что будет создано, ничего не меняя на сервере")
+	secondSkipped := fs.Bool("second-ci-skipped", false, "второй CI не проверялся: дописать в текст релиза и сводку «"+secondCINote+"»")
 	summary := fs.String("summary", ciout.Dir+"/summary/release.md", "куда записать сводку Markdown")
 	var fo forgeFlags
 	fo.register(fs)
@@ -78,9 +82,17 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 		return 1
 	}
 
+	if *secondSkipped {
+		notes = strings.TrimRight(notes, "\n") + "\n\n" + secondCINote
+	}
+
 	if *dryRun {
 		fmt.Fprintf(env.Stdout, "%s: dry-run: создал бы тег %s на %s и релиз %s с текстом:\n%s\n", cmd, *version, *sha, *version, notes)
-		return writeSummary(env, cmd, *summary, fmt.Sprintf("### Выпуск %s (dry-run)\n\nБыл бы создан тег %s на %s. Ничего не изменено.\n", *version, *version, *sha))
+		text := fmt.Sprintf("### Выпуск %s (dry-run)\n\nБыл бы создан тег %s на %s. Ничего не изменено.\n", *version, *version, *sha)
+		if *secondSkipped {
+			text += "\n" + secondCINote + "\n"
+		}
+		return writeSummary(env, cmd, *summary, text)
 	}
 
 	f, err := newForge(ci, env.Getenv, fo.options())
@@ -109,7 +121,11 @@ func runReleasePublish(ctx context.Context, args []string, env Env) int {
 		return 1
 	}
 	fmt.Fprintf(env.Stdout, "%s: выпущен %s на %s: %s\n", cmd, *version, *sha, url)
-	return writeSummary(env, cmd, *summary, fmt.Sprintf("### Выпущен %s\n\nКоммит %s, релиз: %s\n", *version, *sha, url))
+	text := fmt.Sprintf("### Выпущен %s\n\nКоммит %s, релиз: %s\n", *version, *sha, url)
+	if *secondSkipped {
+		text += "\n" + secondCINote + "\n"
+	}
+	return writeSummary(env, cmd, *summary, text)
 }
 
 func writeSummary(env Env, cmd, path, text string) int {

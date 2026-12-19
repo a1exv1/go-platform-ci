@@ -1,0 +1,12 @@
+# Без workflow:rules при открытом MR push создаёт два пайплайна — ветки и MR (README).
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - when: always
+
+include:
+  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.3.0
+    inputs:
+      go-version: "1.27.5"

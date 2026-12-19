@@ -292,6 +292,51 @@ func TestFixtureLibrary(t *testing.T) {
 	})
 }
 
+// TestFixtureIgnoresGoCache — компоненты GitLab держат кеш модулей и сборки Go в каталоге проекта
+// (.go/mod, .go/cache). Мусор там не должен попадать в lint, test, tidy-check и generate-check.
+func TestFixtureIgnoresGoCache(t *testing.T) {
+	c := makeCopy(t, "go-library")
+	// .gitignore потребителя на GitLab: .ci-out/ и .go/ (README).
+	writeFile(t, filepath.Join(c, ".gitignore"), ".bin/\n.golangci.yml\n.ci-out/\n.task/\n.go/\n")
+	gitCommit(t, c, "gitignore")
+	for _, d := range []string{filepath.Join(".go", "mod", "x"), filepath.Join(".go", "cache")} {
+		if err := os.MkdirAll(filepath.Join(c, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(c, ".go", "mod", "x", "bad.go"), "package x\n\nfunc broken( {\n")
+	writeFile(t, filepath.Join(c, ".go", "cache", "junk"), "junk\n")
+	// generate-check первым: он проверяет, что в дереве нет неотслеживаемых файлов.
+	for _, name := range []string{"generate-check", "tidy-check", "lint", "test"} {
+		t.Run(name, func(t *testing.T) {
+			out, err := task(t, c, name)
+			expect(t, true, out, err)
+		})
+	}
+	// Потребитель забыл .go/ в .gitignore: generate-check всё равно не считает кеш новыми файлами,
+	// а настоящий неотслеживаемый файл по-прежнему находит.
+	t.Run("generate-check без .go/ в .gitignore", func(t *testing.T) {
+		writeFile(t, filepath.Join(c, ".gitignore"), ".bin/\n.golangci.yml\n.ci-out/\n.task/\n")
+		// Только .gitignore: gitCommit (add -A) закоммитил бы и .go/.
+		for _, args := range [][]string{{"add", ".gitignore"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "gitignore without .go"}} {
+			if out, err := run(t, c, nil, "git", args...); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		if out, _ := run(t, c, nil, "git", "status", "--porcelain", "--untracked-files=all"); !strings.Contains(out, ".go/") {
+			t.Fatalf(".go/ не виден git как неотслеживаемый — проверка ничего не проверяет:\n%s", out)
+		}
+		out, err := task(t, c, "generate-check")
+		expect(t, true, out, err)
+		writeFile(t, filepath.Join(c, "new.txt"), "x\n")
+		out, err = task(t, c, "generate-check")
+		expect(t, false, out, err)
+		if !strings.Contains(out, "new.txt") || strings.Contains(out, ".go/") {
+			t.Fatalf("ожидался только new.txt среди новых файлов:\n%s", tail(out, 20))
+		}
+	})
+}
+
 func TestFixtureService(t *testing.T) {
 	root := repoRoot(t)
 	service := filepath.Join(root, "tests", "go-service")

@@ -1,0 +1,179 @@
+# Компонент GitLab CI/CD библиотек платформы — пара к .github/workflows/go-library.yml.
+# Подключение (.gitlab-ci.yml):
+#   include:
+#     - component: gitlab.com/a1exv1/go-platform-ci/go-library@vX.Y.Z
+# Команды проверок живут в общем Taskfile (taskfiles/go.yml), компонент их только организует.
+# По расписанию (источник schedule) выполняется только vuln.
+spec:
+  component: [reference, sha]
+  inputs:
+    go-versions:
+      description: Матрица Go для test (parallel:matrix)
+      type: array
+      default:
+        # Версии Go по умолчанию: N-1 и N. Патчи поднимает Renovate.
+        - "1.26.12" # renovate: datasource=golang-version depName=golang
+        - "1.27.5" # renovate: datasource=golang-version depName=golang
+    go-version:
+      description: Версия Go для остальных задач
+      default: "1.27.5" # renovate: datasource=golang-version depName=golang
+    working-directory:
+      description: Каталог модуля относительно корня репозитория, без ./ в начале (нужен фикстурам ci)
+      default: "."
+    trusted-hosts:
+      description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
+      default: github.com
+    schedule-only:
+      description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
+      type: boolean
+      default: false
+    artifact-prefix:
+      description: >-
+        Служебный вход — префикс имён задач и артефактов (несколько подключений в одном пайплайне
+        не должны совпасть)
+      default: ""
+    stage:
+      description: Стадия задач проверок
+      default: test
+---
+# Общее для задач Go всех компонентов (одинаково во всех файлах templates/, поэтому одноимённые
+# скрытые задачи разных компонентов не мешают друг другу). Образ — golang:<версия> без digest;
+# кеш модулей и сборки — в .go/ каталога проекта (.go/ — в .gitignore потребителя).
+# Task — архив релиза с проверкой sha256; литерал хеша — для linux_amd64: компоненты требуют
+# раннер linux/amd64, строка uname -m в журнале показывает архитектуру раннера до проверки.
+.platform-ci-go:
+  image: golang:$PLATFORM_CI_GO_VERSION
+  variables:
+    GOTOOLCHAIN: local
+    GOMODCACHE: $CI_PROJECT_DIR/.go/mod
+    GOCACHE: $CI_PROJECT_DIR/.go/cache
+    # Кеш модулей — в кеше GitLab: файлы должны быть удаляемыми (go clean, очистка рабочего каталога).
+    GOFLAGS: -modcacherw
+    GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
+    PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
+    PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
+  # Кеш только читается; пишет его одна задача — lint в go-library (policy: pull-push): так
+  # задачи пайплайна не перезаписывают кеш друг за другом, а в нём есть и кеш golangci-lint.
+  cache:
+    key:
+      files: ["**/go.sum"]
+    paths: [.go/]
+    policy: pull
+  before_script:
+    - uname -m
+    - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
+    - echo "$PLATFORM_CI_TASK_SHA256  /tmp/task_linux_amd64.tar.gz" >/tmp/task_linux_amd64.sha256
+    - sha256sum -c /tmp/task_linux_amd64.sha256
+    - tar -xzf /tmp/task_linux_amd64.tar.gz -C /usr/local/bin task
+    - cd "$PLATFORM_CI_WORKING_DIRECTORY"
+  # .ci-out/ — артефактом во всех задачах, и при неудаче (контракт ADR 0004).
+  artifacts:
+    name: $CI_JOB_NAME_SLUG
+    when: always
+    expire_in: 1 week
+    paths:
+      - $PLATFORM_CI_WORKING_DIRECTORY/.ci-out/
+
+# Входы этого подключения. Имя с префиксом: при двух подключениях в одном пайплайне
+# (самопроверка ci) задачи не смешивают каталоги и версии.
+.$[[ inputs.artifact-prefix ]]platform-ci-library:
+  extends: .platform-ci-go
+  stage: $[[ inputs.stage ]]
+  interruptible: true
+  variables:
+    PLATFORM_CI_GO_VERSION: $[[ inputs.go-version ]]
+    PLATFORM_CI_WORKING_DIRECTORY: $[[ inputs.working-directory ]]
+    PLATFORM_CI_TRUSTED_HOSTS: $[[ inputs.trusted-hosts ]]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: '"$[[ inputs.schedule-only ]]" == "true"'
+      when: never
+    - when: on_success
+
+# platform-ci — той версии, что в ?ref= Taskfile; адаптер сверяет её со ссылкой компонента
+# (тег, SHA или ветка) и его SHA.
+$[[ inputs.artifact-prefix ]]version-check:
+  extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  variables:
+    WORKFLOW_REF: gitlab.com/a1exv1/go-platform-ci/go-library@$[[ component.reference ]]
+    WORKFLOW_SHA: $[[ component.sha ]]
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" version-check WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA"
+
+# Отчёты: .ci-out/lint.sarif и lint.codeclimate.json, пути от корня репозитория;
+# Code Climate — вкладка Reports в MR (Free). Единственная задача, которая пишет кеш .go/
+# (модули, сборка и кеш golangci-lint); остальные его только читают (.platform-ci-go).
+$[[ inputs.artifact-prefix ]]lint:
+  extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  cache:
+    policy: pull-push
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" lint-install
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" lint
+  artifacts:
+    reports:
+      codequality: $[[ inputs.working-directory ]]/.ci-out/lint.codeclimate.json
+
+$[[ inputs.artifact-prefix ]]tidy:
+  extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" tidy-check
+
+$[[ inputs.artifact-prefix ]]generate:
+  extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" generate-check
+
+# Матрица — из входа (входы подставляются при компиляции конфигурации). Процент покрытия —
+# по строке total: от platform-ci test-report.
+$[[ inputs.artifact-prefix ]]test:
+  extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  image: golang:$GO
+  parallel:
+    matrix:
+      - GO: $[[ inputs.go-versions ]]
+  coverage: '/total:\s+\(statements\)\s+(\d+(?:\.\d+)?)%/'
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" test TEST_TITLE="test, Go $GO"
+  artifacts:
+    reports:
+      junit: $[[ inputs.working-directory ]]/.ci-out/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: $[[ inputs.working-directory ]]/.ci-out/coverage.xml
+
+# Задача создаётся, только если в модуле есть *_integration_test.go (на GitHub — задача
+# has-integration). rules:exists не понимает ./ в начале шаблона, поэтому для корня
+# репозитория (working-directory ".") — отдельное правило без каталога.
+# testcontainers — через сервис docker:dind (раннер должен быть privileged).
+$[[ inputs.artifact-prefix ]]integration:
+  extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  services:
+    - docker:29.10.2-dind # renovate: datasource=docker depName=docker
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: '"$[[ inputs.schedule-only ]]" == "true"'
+      when: never
+    - if: '"$[[ inputs.working-directory ]]" == "."'
+      exists:
+        - "**/*_integration_test.go"
+    - exists:
+        - "$[[ inputs.working-directory ]]/**/*_integration_test.go"
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" test-integration
+  artifacts:
+    reports:
+      junit: $[[ inputs.working-directory ]]/.ci-out/junit-integration.xml
+
+# Единственная задача, которая идёт и по расписанию.
+$[[ inputs.artifact-prefix ]]vuln:
+  extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  rules:
+    - when: on_success
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" vuln

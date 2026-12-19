@@ -57,3 +57,21 @@ func TestVersionCheckAllowedRepoCommaList(t *testing.T) {
 		t.Fatalf("код %d, %q %q", code, stdout, stderr)
 	}
 }
+
+func TestVersionCheckDefaultAllowedFromGitLabRef(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "Taskfile.yml", "includes:\n  go: https://gitlab.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.0\n")
+	glEnv := map[string]string{"GITLAB_CI": "true", "CI_SERVER_URL": "https://gitlab.com", "CI_PROJECT_PATH": "o/lib"}
+	args := []string{
+		"version-check", "--workflow-ref", "gitlab.com/a1exv1/go-platform-ci/go-library@v0.4.0",
+		"--workflow-sha", "abc", "--taskfile", filepath.Join(d, "Taskfile.yml"),
+	}
+	if code, stdout, stderr := run(t, glEnv, args...); code != 0 || !strings.Contains(stdout, "версии совпадают") {
+		t.Fatalf("код %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	// Ref без хоста и без /.github/ — адрес не вывести.
+	args[2] = "a1exv1/go-library@v0.4.0"
+	if code, _, stderr := run(t, glEnv, args...); code != 2 || !strings.Contains(stderr, "--allowed-repo") {
+		t.Fatalf("код %d, stderr %q", code, stderr)
+	}
+}

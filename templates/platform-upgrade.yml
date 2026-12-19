@@ -1,0 +1,84 @@
+# Компонент GitLab CI/CD планового обновления скелета сервиса (заглушка) — пара к
+# .github/workflows/platform-upgrade.yml. Задача upgrade читает template из .platform.yaml и
+# сравнивает с наибольшим тегом vX.Y.Z шаблона (git ls-remote по template-url); если он новее —
+# сводка «доступен шаблон». MR не открывается: `new upgrade` ещё не реализован. Нет .platform.yaml
+# или поля template — ошибка; шаблон недоступен — ошибка, а не «обновления нет»; тегов нет —
+# upgrade=false.
+#
+# Подключение у сервиса (.gitlab-ci.yml) и расписание пайплайна (Build > Pipeline schedules):
+#   include:
+#     - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@vX.Y.Z
+# Задача идёт по расписанию и при ручном запуске пайплайна (web, api). Результат — dotenv
+# .ci-out/platform-upgrade.env (PLATFORM_CI_TEMPLATE_CURRENT, _LATEST, _UPGRADE), сводка — артефакт.
+spec:
+  inputs:
+    template-url:
+      description: git-адрес шаблона, чьи теги vX.Y.Z сравниваются с .platform.yaml
+      default: https://github.com/a1exv1/go-platform-template.git
+    new-version:
+      description: Версия генератора (пока не используется)
+      default: ""
+    working-directory:
+      description: Каталог сервиса (где лежит .platform.yaml и Taskfile.yml)
+      default: "."
+    go-version:
+      description: Версия Go для platform-ci
+      default: "1.27.5" # renovate: datasource=golang-version depName=golang
+    trusted-hosts:
+      description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
+      default: github.com
+    stage:
+      description: Стадия задачи upgrade
+      default: test
+---
+# Общее для задач Go всех компонентов — так же, как в go-library.yml (одинаково во всех файлах).
+.platform-ci-go:
+  image: golang:$PLATFORM_CI_GO_VERSION
+  variables:
+    GOTOOLCHAIN: local
+    GOMODCACHE: $CI_PROJECT_DIR/.go/mod
+    GOCACHE: $CI_PROJECT_DIR/.go/cache
+    # Кеш модулей — в кеше GitLab: файлы должны быть удаляемыми (go clean, очистка рабочего каталога).
+    GOFLAGS: -modcacherw
+    GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
+    PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
+    PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
+  # Кеш только читается; пишет его одна задача — lint в go-library (policy: pull-push): так
+  # задачи пайплайна не перезаписывают кеш друг за другом, а в нём есть и кеш golangci-lint.
+  cache:
+    key:
+      files: ["**/go.sum"]
+    paths: [.go/]
+    policy: pull
+  before_script:
+    - uname -m
+    - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
+    - echo "$PLATFORM_CI_TASK_SHA256  /tmp/task_linux_amd64.tar.gz" >/tmp/task_linux_amd64.sha256
+    - sha256sum -c /tmp/task_linux_amd64.sha256
+    - tar -xzf /tmp/task_linux_amd64.tar.gz -C /usr/local/bin task
+    - cd "$PLATFORM_CI_WORKING_DIRECTORY"
+  artifacts:
+    name: $CI_JOB_NAME_SLUG
+    when: always
+    expire_in: 1 week
+    paths:
+      - $PLATFORM_CI_WORKING_DIRECTORY/.ci-out/
+
+# Сравнение версий — задача platform-upgrade из taskfiles/service.yml (CLI platform-ci версии из ?ref=).
+upgrade:
+  extends: .platform-ci-go
+  stage: $[[ inputs.stage ]]
+  variables:
+    PLATFORM_CI_GO_VERSION: $[[ inputs.go-version ]]
+    PLATFORM_CI_WORKING_DIRECTORY: $[[ inputs.working-directory ]]
+    PLATFORM_CI_TRUSTED_HOSTS: $[[ inputs.trusted-hosts ]]
+    PLATFORM_CI_TEMPLATE_URL: $[[ inputs.template-url ]]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
+  script:
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" platform-upgrade TEMPLATE_URL="$PLATFORM_CI_TEMPLATE_URL"
+  artifacts:
+    reports:
+      dotenv: $[[ inputs.working-directory ]]/.ci-out/platform-upgrade.env

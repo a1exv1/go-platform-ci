@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"strings"
 	"time"
@@ -85,6 +86,9 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 	ciWorkflow := fs.String("ci-workflow", "", "файл workflow CI, чей последний запуск по push в --branch на коммите успешен; пусто — не проверять")
 	proxyCheck := fs.Bool("proxy-check", true, "проверить, что proxy.golang.org отдаёт модуль по SHA")
 	goMod := fs.String("go-mod", "go.mod", "go.mod модуля")
+	secondURL := fs.String("second-ci-url", "", "адрес проекта второго CI (зеркало на GitLab): пайплайн на --sha в --branch должен быть успешным; пусто — не проверять")
+	secondForge := fs.String("second-ci-forge", "gitlab", "хостинг второго CI (поддержан gitlab)")
+	secondAPI := fs.String("second-ci-api-url", "", "адрес API второго CI; для тестов, пусто — <сервер>/api/v4")
 	var fo forgeFlags
 	fo.register(fs)
 	if !parse(fs, args, env.Stderr) {
@@ -96,6 +100,14 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 	}
 	if *ciWorkflow != "" && *branch == "" {
 		fail(env, cmd, "--ci-workflow требует --branch")
+		return 2
+	}
+	if *secondURL != "" && *branch == "" {
+		fail(env, cmd, "--second-ci-url требует --branch")
+		return 2
+	}
+	if *secondForge != "gitlab" {
+		fail(env, cmd, "--second-ci-forge: поддержан только gitlab, получено %q", *secondForge)
 		return 2
 	}
 	cl, ok := readFile(cmd, *changelog, env.Stderr)
@@ -167,6 +179,18 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 		}
 	}
 
+	if *secondURL != "" {
+		if *sha == "" {
+			fail(env, cmd, "для проверки второго CI укажите --sha (нет ни окружения CI, ни git)")
+			return 2
+		}
+		p, code := checkSecondCI(ctx, env, cmd, *secondURL, *secondAPI, *sha, *branch)
+		if code != 0 {
+			return code
+		}
+		problems = append(problems, p...)
+	}
+
 	if *proxyCheck {
 		gm, ok := readFile(cmd, *goMod, env.Stderr)
 		if !ok {
@@ -202,6 +226,57 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 	}
 	fmt.Fprintf(env.Stdout, "%s: %s можно выпускать\n", cmd, *version)
 	return 0
+}
+
+// checkSecondCI — пайплайн второго CI (проект на GitLab по адресу projectURL) на коммите sha в ветке
+// branch. Проект публичный: запрос без токена, токены текущего CI не передаются.
+func checkSecondCI(ctx context.Context, env Env, cmd, projectURL, apiURL, sha, branch string) ([]string, int) {
+	server, project, ok := splitProjectURL(projectURL)
+	if !ok {
+		fail(env, cmd, "--second-ci-url %q: ожидается https://сервер/группа/проект", projectURL)
+		return nil, 2
+	}
+	// Окружение собрано по адресу проекта; токены и API текущего CI скрыты.
+	getenv := func(k string) string {
+		switch k {
+		case "GITLAB_TOKEN", "CI_JOB_TOKEN", "CI_API_V4_URL":
+			return ""
+		}
+		return env.Getenv(k)
+	}
+	f, err := newForge(cienv.Env{Host: "gitlab", ServerURL: server, Repository: project}, getenv,
+		forge.Options{Kind: "gitlab", APIURL: apiURL, AllowAnonymous: true})
+	if err != nil {
+		fail(env, cmd, "%v", err)
+		return nil, 2
+	}
+	st, err := f.CIStatus(ctx, sha, branch, "")
+	switch {
+	case err != nil:
+		return []string{fmt.Sprintf("не удалось получить статус второго CI %s: %v", projectURL, err)}, 0
+	case st.State == forge.StateNone:
+		return []string{fmt.Sprintf("во втором CI нет пайплайна на %s в %s: запустите самопроверку: glab ci run -R %s -b %s", sha, branch, project, branch)}, 0
+	case st.State == forge.StateSuccess:
+		fmt.Fprintf(env.Stdout, "%s: второй CI на %s успешен (%s)\n", cmd, sha, st.URL)
+		return nil, 0
+	case st.State == forge.StatePending:
+		return []string{fmt.Sprintf("пайплайн второго CI на %s не завершён или ждёт ручного запуска (%s): дождитесь его и запустите выпуск заново", sha, st.URL)}, 0
+	default:
+		return []string{fmt.Sprintf("пайплайн второго CI на %s завершился неуспешно: %s", sha, st.URL)}, 0
+	}
+}
+
+// splitProjectURL разбирает https://сервер/группа/проект[.git] на адрес сервера и путь проекта.
+func splitProjectURL(raw string) (server, project string, ok bool) {
+	u, err := url.Parse(strings.TrimSuffix(raw, "/"))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", "", false
+	}
+	project = strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")
+	if !strings.Contains(project, "/") {
+		return "", "", false
+	}
+	return u.Scheme + "://" + u.Host, project, true
 }
 
 // describeRef — где запущен CI, для сообщения об ошибке.

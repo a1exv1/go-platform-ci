@@ -107,3 +107,11 @@ tasks:
         {{if .VERSION}}--version {{shellQuote .VERSION}}{{end}} {{if .COMMIT}}--commit {{shellQuote .COMMIT}}{{end}}
         {{if .IMAGE_REPO}}--repo {{shellQuote .IMAGE_REPO}}{{end}} {{if .IMAGE_NAME}}--name {{shellQuote .IMAGE_NAME}}{{end}}
         {{if .KO_ARGS}}--ko-args {{shellQuote .KO_ARGS}}{{end}}
+
+  registry-login:
+    desc: >-
+      Вход во встроенный реестр GitLab (platform-ci registry-login): ko login с CI_REGISTRY, CI_REGISTRY_USER,
+      CI_REGISTRY_PASSWORD; пароль только через stdin. Нужен перед image с PUSH=true
+    deps: [ci-install-service]
+    cmds:
+      - .bin/platform-ci registry-login --ko-version {{.KO_VERSION}}

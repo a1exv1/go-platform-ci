@@ -1,0 +1,126 @@
+# Пайплайн зеркала gitlab.com/a1exv1/go-platform-ci (живёт только в зеркале; на GitHub не
+# выполняется): самопроверка компонентов templates/ на фикстурах tests/ из этого же коммита и
+# релиз каталога CI/CD по тегу. Пара к .github/workflows/ci.yml (самопроверка) и release-ci.yml.
+# Квота GitLab Free — 400 минут в месяц, поэтому пайплайн не идёт на каждый push (ADR 0005).
+
+workflow:
+  rules:
+    # Тег vX.Y.Z (отправляет задача mirror в release-ci.yml) — только релиз каталога.
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    # Ручной запуск перед выпуском (Build > Pipelines > Run pipeline или API) — всегда.
+    - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
+    # push в main (mirror.yml) — только при изменении адаптера GitLab.
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+      changes:
+        - templates/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+# Самопроверка: компоненты этого коммита. Служебные входы — как у вызовов в ci.yml. Вложенное
+# подключение go-library из go-service идёт по component.reference — тому же SHA.
+# В пайплайне тега go-library и go-service не подключаются (там только релиз каталога);
+# platform-upgrade подключён всегда: его скрытая задача .platform-ci-go (Go, Task с проверкой
+# sha256) нужна задачам contract и release-notes, а сама задача upgrade в теге не создаётся.
+include:
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/go-library@$CI_COMMIT_SHA
+    rules:
+      - if: $CI_COMMIT_TAG == null
+    inputs:
+      working-directory: tests/go-library
+      artifact-prefix: library-
+  # publish по умолчанию (true): ручной прогон на main проходит путь публикации —
+  # registry.gitlab.com/a1exv1/go-platform-ci/fixture-service.
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/go-service@$CI_COMMIT_SHA
+    rules:
+      - if: $CI_COMMIT_TAG == null
+    inputs:
+      working-directory: tests/go-service
+      buildinfo-package: github.com/a1exv1/go-platform-ci/tests/go-service/internal/buildinfo
+      image-name: fixture-service
+      artifact-prefix: service-
+  # Шаблона на GitLab нет, поэтому template-url — сам go-platform-ci на GitHub (как в ci.yml):
+  # в .platform.yaml фикстуры — v0.1.0, ожидается upgrade=true.
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/platform-upgrade@$CI_COMMIT_SHA
+    inputs:
+      template-url: https://github.com/a1exv1/go-platform-ci.git
+      working-directory: tests/go-service
+
+# У потребителя upgrade идёт по расписанию и ручному запуску; в самопроверке — в каждом пайплайне,
+# чтобы задача contract всегда видела platform-upgrade.env (как fixture-upgrade в ci.yml).
+upgrade:
+  rules:
+    - if: $CI_COMMIT_TAG == null
+
+# Задачи Go в корне репозитория (contract, release-notes): общая .platform-ci-go компонентов
+# с одной версией Go.
+.ci-root-go:
+  extends: .platform-ci-go
+  variables:
+    PLATFORM_CI_GO_VERSION: "1.27.5" # renovate: datasource=golang-version depName=golang
+    PLATFORM_CI_WORKING_DIRECTORY: .
+
+# Контрактный тест в самопроверке (ADR 0005, решение 5) — тот же Go-тест, что в задаче contract
+# ci.yml. needs с artifacts распаковывает .ci-out/ всех задач фикстуры в один каталог
+# tests/<фикстура>/.ci-out/, поэтому на GitLab сравнение — по объединению задач фикстуры, а не по
+# задаче (internal/contract). Задачи без файлов в .ci-out/ (version-check, tidy, generate, vuln,
+# arch-lint) в needs тоже: сверка — после всех задач фикстур. Сборка образа — ko-image или
+# image-publish в зависимости от ветки (optional). service-integration — optional: у сервиса нет
+# *_integration_test.go (rules:exists), задачи нет. Имена в needs сверяет TestRootGitLabNeeds.
+contract:
+  extends: .ci-root-go
+  stage: .post
+  rules:
+    - if: $CI_COMMIT_TAG == null
+  needs:
+    - library-version-check
+    - library-lint
+    - library-tidy
+    - library-generate
+    - library-test
+    # rules:exists: без *_integration_test.go задачи нет — тогда расхождение назовёт сам contract.
+    - job: library-integration
+      optional: true
+    - library-vuln
+    - service-version-check
+    - service-lint
+    - service-tidy
+    - service-generate
+    - service-test
+    - service-vuln
+    - service-arch-lint
+    - service-proto
+    - job: service-integration
+      optional: true
+    - job: service-ko-image
+      optional: true
+    - job: service-image-publish
+      optional: true
+    - upgrade
+  script:
+    - task test-contract CI=gitlab DIR=tests
+
+# Пайплайн тега: текст релиза — task release-notes (CHANGELOG), релиз каталога — ключ release
+# для существующего тега (тег создаёт GitHub, в зеркало его отправляет задача mirror). В образе
+# glab нет Go, поэтому текст готовит отдельная задача.
+release-notes:
+  extends: .ci-root-go
+  stage: build
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  script:
+    - task release-notes VERSION="$CI_COMMIT_TAG" >release-notes.md
+  artifacts:
+    paths: [release-notes.md]
+
+catalog-release:
+  image: registry.gitlab.com/gitlab-org/cli:v1.140.0
+  stage: deploy
+  needs: [release-notes]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  script:
+    - echo "Релиз каталога CI/CD для $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: $CI_COMMIT_TAG
+    description: ./release-notes.md

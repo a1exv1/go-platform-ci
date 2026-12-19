@@ -200,3 +200,42 @@ func TestReleasePublishCreateFails(t *testing.T) {
 		t.Fatalf("код %d, %q", code, stderr)
 	}
 }
+
+func TestReleasePublishSecondCISkipped(t *testing.T) {
+	const note = "Адаптер GitLab в этой версии не проверен."
+	for _, skipped := range []bool{true, false} {
+		d := releaseDir(t)
+		stubGit(t, &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}})
+		stubForge(t, &fakeForge{})
+		extra := []string{"--dry-run"}
+		if skipped {
+			extra = append(extra, "--second-ci-skipped")
+		}
+		code, stdout, stderr := run(t, ghMain, publishArgs(d, extra...)...)
+		if code != 0 {
+			t.Fatalf("код %d, stderr %q", code, stderr)
+		}
+		s, _ := os.ReadFile(filepath.Join(d, "out", "summary", "release.md"))
+		if got := strings.Contains(stdout, note); got != skipped {
+			t.Fatalf("skipped=%v: строка в тексте релиза: %v, stdout %q", skipped, got, stdout)
+		}
+		if got := strings.Contains(string(s), note); got != skipped {
+			t.Fatalf("skipped=%v: строка в сводке: %v, сводка %q", skipped, got, s)
+		}
+	}
+}
+
+func TestReleasePublishSecondCISkippedCreated(t *testing.T) {
+	d := releaseDir(t)
+	g := &fakeGit{mainSHA: "abc", tags: map[string]string{"v0.1.0": "x"}}
+	stubGit(t, g)
+	f := &fakeForge{onCreate: func() { g.tags["v0.2.0"] = "abc" }}
+	stubForge(t, f)
+	code, _, stderr := run(t, ghMain, publishArgs(d, "--second-ci-skipped")...)
+	if code != 0 || len(f.created) != 1 {
+		t.Fatalf("код %d, создано %q, stderr %q", code, f.created, stderr)
+	}
+	if !strings.HasSuffix(f.created[0], "\n\nАдаптер GitLab в этой версии не проверен.") || strings.Contains(f.created[0], "\n\n\n") {
+		t.Fatalf("текст релиза: %q", f.created[0])
+	}
+}

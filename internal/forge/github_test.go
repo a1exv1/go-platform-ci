@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/a1exv1/go-platform-ci/internal/cienv"
 )
@@ -95,6 +96,28 @@ func TestErrorsHideToken(t *testing.T) {
 	}
 }
 
+func TestErrorTruncationScrubsToken(t *testing.T) {
+	// Токен пересекает границу в 200 символов; перед ним кириллица (2 байта на руну).
+	body := strings.Repeat("ж", 195) + token + strings.Repeat("я", 50)
+	g := server(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(500)
+		_, _ = io.WriteString(w, body)
+	})
+	_, err := g.CIStatus(context.Background(), "abc", "main", "ci.yml")
+	if err == nil {
+		t.Fatal("ошибки нет")
+	}
+	msg := err.Error()
+	if !utf8.ValidString(msg) {
+		t.Fatalf("невалидный UTF-8: %q", msg)
+	}
+	for i := 0; i+8 <= len(token); i++ {
+		if strings.Contains(msg, token[i:i+8]) {
+			t.Fatalf("фрагмент токена %q в ошибке: %s", token[i:i+8], msg)
+		}
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	g := server(t, func(_ http.ResponseWriter, r *http.Request) {
 		select {
@@ -137,7 +160,6 @@ func TestNew(t *testing.T) {
 		o Options
 		g func(string) string
 	}{
-		"gitlab — v0.4":   {cienv.Env{Host: "gitlab"}, Options{}, get},
 		"вне CI":          {cienv.Env{Host: "local"}, Options{}, get},
 		"неизвестный":     {cienv.Env{Host: "local"}, Options{Kind: "gitea"}, get},
 		"без токена":      {cienv.Env{Host: "github", Repository: "o/r"}, Options{}, func(string) string { return "" }},

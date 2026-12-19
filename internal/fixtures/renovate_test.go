@@ -316,3 +316,299 @@ func TestRenovatePresets(t *testing.T) {
 		})
 	}
 }
+
+// extractDeps запускает сухой прогон Renovate по каталогу repo с пресетом default как глобальной конфигурацией
+// и возвращает все извлечённые зависимости.
+func extractDeps(t *testing.T, repo string) []extracted {
+	t.Helper()
+	requireNode(t)
+	root := repoRoot(t)
+	config := filepath.Join(t.TempDir(), "config.json")
+	writeFile(t, config, readFile(t, filepath.Join(root, "renovate/default.json")))
+	if out, err := run(t, repo, nil, "git", "init", "-q"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	gitCommit(t, repo, "fixture")
+	cmd := exec.Command("npx", "--yes", "--package", "renovate@"+renovateVersion(t), "renovate", "--platform=local", "--dry-run=extract")
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "RENOVATE_CONFIG_FILE="+config, "LOG_LEVEL=debug", "LOG_FORMAT=json")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	logOut, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("renovate --dry-run=extract: %v\n%s", err, tail(stderr.String(), 20))
+	}
+	var files map[string][]packageFile
+	sc := bufio.NewScanner(strings.NewReader(string(logOut)))
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		var line struct {
+			Msg          string                   `json:"msg"`
+			PackageFiles map[string][]packageFile `json:"packageFiles"`
+		}
+		if json.Unmarshal(sc.Bytes(), &line) == nil && line.Msg == "Extracted dependencies" {
+			files = line.PackageFiles
+		}
+	}
+	if files == nil {
+		t.Fatal("в логе Renovate нет сообщения 'Extracted dependencies' с packageFiles (формат лога изменился?)")
+	}
+	var flat []extracted
+	for m, pfs := range files {
+		for _, pf := range pfs {
+			for _, d := range pf.Deps {
+				flat = append(flat, extracted{m, pf.PackageFile, d})
+			}
+		}
+	}
+	return flat
+}
+
+// copyFiles копирует файлы каталога src (без вложенных каталогов) в dst.
+func copyFiles(t *testing.T, src, dst string, names ...string) {
+	t.Helper()
+	for _, n := range names {
+		writeFile(t, filepath.Join(dst, n), readFile(t, filepath.Join(src, n)))
+	}
+}
+
+func countDeps(flat []extracted, manager, file, name, value, datasource string) int {
+	n := 0
+	for _, e := range flat {
+		if e.manager == manager && e.file == file && e.DepName == name &&
+			(value == "" || e.CurrentValue == value) && (datasource == "" || e.Datasource == datasource) {
+			n++
+		}
+	}
+	return n
+}
+
+// Потребитель на GitLab: компонент, ?ref= Taskfile и тег пресета извлечены и входят в одну группу.
+func TestRenovateExtractGitLab(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	src := filepath.Join(root, "internal", "fixtures", "testdata", "gitlab-consumer")
+	copyFiles(t, src, repo, ".gitlab-ci.yml", "Taskfile.yml")
+	// Тег пресета не в корне: иначе Renovate примет его за конфиг тестового репозитория.
+	writeFile(t, filepath.Join(repo, "docs/fixture/renovate.json"), readFile(t, filepath.Join(src, "renovate.json")))
+	flat := extractDeps(t, repo)
+
+	var comp, ref, preset []extracted
+	for _, e := range flat {
+		switch {
+		case e.manager == "gitlabci" && e.file == ".gitlab-ci.yml" && strings.Contains(e.DepName, "a1exv1/go-platform-ci"):
+			comp = append(comp, e)
+		case e.manager == "regex" && e.file == "Taskfile.yml" && e.DepName == "a1exv1/go-platform-ci":
+			ref = append(ref, e)
+		case e.manager == "regex" && e.file == "docs/fixture/renovate.json" && e.DepName == "a1exv1/go-platform-ci":
+			preset = append(preset, e)
+		}
+	}
+	if len(comp) != 1 || len(ref) != 1 || len(preset) != 1 {
+		t.Fatalf("компонент=%d ?ref=%d пресет=%d, ожидалось по одному\n%+v", len(comp), len(ref), len(preset), flat)
+	}
+	if comp[0].Datasource != "gitlab-tags" || comp[0].CurrentValue != "v0.3.0" {
+		t.Errorf("компонент: datasource=%s версия=%s, ожидалось gitlab-tags v0.3.0", comp[0].Datasource, comp[0].CurrentValue)
+	}
+	if ref[0].CurrentValue != "v0.3.0" || preset[0].CurrentValue != "v0.3.0" {
+		t.Errorf("?ref=%s пресет=%s, ожидалось v0.3.0", ref[0].CurrentValue, preset[0].CurrentValue)
+	}
+
+	// Одна группа. Это модель packageRule (имя пакета и datasource), а не прогон Renovate с группировкой.
+	// Статически проверяем и порядок: правило ci должно быть последним среди правил с groupName, чтобы никакое
+	// следующее правило не переопределило группу для тех же зависимостей.
+	var def struct {
+		PackageRules []struct {
+			MatchPackageNames []string `json:"matchPackageNames"`
+			MatchDatasources  []string `json:"matchDatasources"`
+			GroupName         string   `json:"groupName"`
+		} `json:"packageRules"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate/default.json"))), &def); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []extracted{comp[0], ref[0], preset[0]} {
+		name := e.DepName
+		groups := map[string]bool{}
+		for _, r := range def.PackageRules {
+			if r.GroupName != "go-platform-ci" {
+				continue
+			}
+			okName, okDS := false, len(r.MatchDatasources) == 0
+			for _, n := range r.MatchPackageNames {
+				okName = okName || n == name || strings.HasSuffix(name, "/"+n)
+			}
+			for _, d := range r.MatchDatasources {
+				okDS = okDS || d == e.Datasource
+			}
+			if okName && okDS {
+				groups[r.GroupName] = true
+			}
+		}
+		for i, r := range def.PackageRules {
+			if r.GroupName != "go-platform-ci" || i == len(def.PackageRules)-1 {
+				continue
+			}
+			for _, later := range def.PackageRules[i+1:] {
+				if later.GroupName != "" && later.GroupName != "go-platform-ci" {
+					for _, n := range later.MatchPackageNames {
+						if n == name || strings.HasSuffix(name, "/"+n) {
+							t.Errorf("правило группы %q переопределяет go-platform-ci для %s", later.GroupName, name)
+						}
+					}
+				}
+			}
+		}
+		if len(groups) != 1 {
+			t.Errorf("%s (%s, %s) не входит в группу go-platform-ci", e.file, name, e.Datasource)
+		}
+	}
+}
+
+// assertEachDepOnce: одну зависимость (файл, имя, версия) извлекает ровно один менеджер, а в шаблонах и
+// .gitlab-ci.yml regex-менеджер извлекает не больше зависимостей, чем строк с аннотацией renovate.
+func assertEachDepOnce(t *testing.T, root string, flat []extracted) {
+	t.Helper()
+	type key struct{ file, name, value string }
+	managers := map[key]map[string]bool{}
+	regexN := map[key]int{}
+	for _, e := range flat {
+		k := key{e.file, e.DepName, e.CurrentValue}
+		if managers[k] == nil {
+			managers[k] = map[string]bool{}
+		}
+		managers[k][e.manager] = true
+		if e.manager == "regex" {
+			regexN[k]++
+		}
+	}
+	for k, m := range managers {
+		if len(m) > 1 {
+			t.Errorf("%s: %s %s извлекают несколько менеджеров: %v", k.file, k.name, k.value, m)
+		}
+	}
+	// Файлы берём с диска, а не из результата Renovate: файл без извлечений тоже проверяется (0 == 0).
+	perFile := map[string]int{}
+	for k, n := range regexN {
+		perFile[k.file] += n
+	}
+	files := []string{".gitlab-ci.yml"}
+	entries, err := os.ReadDir(filepath.Join(root, "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		files = append(files, "templates/"+e.Name())
+	}
+	texts := map[string]string{}
+	for _, f := range files {
+		texts[f] = readFile(t, filepath.Join(root, f))
+	}
+	for _, msg := range regexCountMismatches(files, texts, perFile) {
+		t.Error(msg)
+	}
+}
+
+var renovateAnnotation = regexp.MustCompile(`#\s*renovate(-pair)?:`)
+
+// regexCountMismatches: в каждом файле regex-извлечений ровно столько, сколько строк с аннотацией
+// (`# renovate:` и `# renovate-pair:`; пара — одна зависимость).
+func regexCountMismatches(files []string, texts map[string]string, extracted map[string]int) []string {
+	var out []string
+	for _, f := range files {
+		if want := len(renovateAnnotation.FindAllString(texts[f], -1)); extracted[f] != want {
+			out = append(out, fmt.Sprintf("%s: regex извлёк %d зависимостей, строк с аннотацией %d", f, extracted[f], want))
+		}
+	}
+	return out
+}
+
+// Негативная проверка: аннотация, которую regex не извлёк, обнаруживается.
+func TestRenovateCountMismatchDetected(t *testing.T) {
+	texts := map[string]string{"x.yml": "A: \"1\" # renovate: datasource=go depName=x\nB: 2\n"}
+	if len(regexCountMismatches([]string{"x.yml"}, texts, nil)) != 1 {
+		t.Error("файл с аннотацией и нулём извлечений не обнаружен")
+	}
+	if len(regexCountMismatches([]string{"x.yml"}, texts, map[string]int{"x.yml": 1})) != 0 {
+		t.Error("ложное срабатывание при совпадении")
+	}
+}
+
+// Шаблоны компонентов и корневой .gitlab-ci.yml: версии Go, образ docker, пара Task и образ glab.
+func TestRenovateTaskDigest(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	entries, err := os.ReadDir(filepath.Join(root, "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tmpls []string
+	for _, e := range entries {
+		tmpls = append(tmpls, "templates/"+e.Name())
+		copyFiles(t, filepath.Join(root, "templates"), filepath.Join(repo, "templates"), e.Name())
+	}
+	copyFiles(t, root, repo, ".gitlab-ci.yml", "Taskfile.yml")
+	copyFiles(t, filepath.Join(root, "taskfiles"), filepath.Join(repo, "taskfiles"), "go.yml", "service.yml")
+	for _, f := range []string{"go-library.yml", "go-service.yml", "release.yml", "platform-upgrade.yml"} {
+		copyFiles(t, filepath.Join(root, ".github/workflows"), filepath.Join(repo, ".github/workflows"), f)
+	}
+	flat := extractDeps(t, repo)
+
+	t.Run("пара Task: значение и digest каждого шаблона", func(t *testing.T) {
+		for _, f := range tmpls {
+			text := readFile(t, filepath.Join(root, f))
+			version := regexp.MustCompile(`PLATFORM_CI_TASK_VERSION: "([^"]+)"`).FindStringSubmatch(text)
+			sum := regexp.MustCompile(`PLATFORM_CI_TASK_SHA256: "([0-9a-f]{64})"`).FindStringSubmatch(text)
+			if version == nil || sum == nil {
+				continue // не каждый шаблон ставит Task
+			}
+			n := 0
+			for _, e := range flat {
+				if e.manager == "regex" && e.file == f && e.DepName == "go-task/task" {
+					n++
+					if e.CurrentValue != version[1] || e.CurrentDigest != sum[1] || e.Datasource != "github-release-attachments" {
+						t.Errorf("%s: значение=%s digest=%s datasource=%s", f, e.CurrentValue, e.CurrentDigest, e.Datasource)
+					}
+				}
+			}
+			if n != 1 {
+				t.Errorf("%s: пара Task извлечена %d раз, ожидалось 1", f, n)
+			}
+		}
+	})
+	t.Run("версии Go: массив и значение по умолчанию в каждом шаблоне", func(t *testing.T) {
+		for _, f := range tmpls {
+			text := readFile(t, filepath.Join(root, f))
+			for _, m := range regexp.MustCompile(`"([0-9.]+)" # renovate: datasource=golang-version`).FindAllStringSubmatch(text, -1) {
+				if countDeps(flat, "regex", f, "golang", m[1], "golang-version") == 0 {
+					t.Errorf("%s: golang %s не извлечён", f, m[1])
+				}
+			}
+		}
+		for _, f := range []string{"templates/release.yml", "templates/platform-upgrade.yml"} {
+			if countDeps(flat, "regex", f, "golang", "", "golang-version") == 0 {
+				t.Errorf("%s: версия Go по умолчанию не извлечена", f)
+			}
+		}
+	})
+	t.Run("docker:dind в списке services", func(t *testing.T) {
+		if countDeps(flat, "regex", "templates/go-service.yml", "docker", "29.10.2-dind", "docker") != 1 {
+			t.Error("docker 29.10.2-dind не извлечён ровно один раз")
+		}
+	})
+	t.Run("корневой .gitlab-ci.yml: версия Go и образ glab", func(t *testing.T) {
+		if countDeps(flat, "regex", ".gitlab-ci.yml", "golang", "1.27.5", "golang-version") == 0 {
+			t.Error("PLATFORM_CI_GO_VERSION не извлечён")
+		}
+		const glab = "registry.gitlab.com/gitlab-org/cli"
+		if n := countDeps(flat, "gitlabci", ".gitlab-ci.yml", glab, "v1.140.0", ""); n != 1 {
+			t.Errorf("образ glab: gitlabci извлёк %d раз, ожидалось 1", n)
+		}
+		if n := countDeps(flat, "regex", ".gitlab-ci.yml", glab, "", ""); n != 0 {
+			t.Errorf("образ glab: regex извлёк %d раз, ожидалось 0", n)
+		}
+	})
+	t.Run("каждая зависимость извлечена одним менеджером", func(t *testing.T) {
+		assertEachDepOnce(t, root, flat)
+	})
+}

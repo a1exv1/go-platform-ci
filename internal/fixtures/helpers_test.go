@@ -130,6 +130,9 @@ func fileExists(p string) bool {
 
 func writeFile(t *testing.T, p, content string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}

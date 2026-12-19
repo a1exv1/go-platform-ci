@@ -9,6 +9,8 @@ env:
   GOTOOLCHAIN: local
 
 vars:
+  # Адреса репозитория ci (GitHub и зеркало GitLab) — единственное место значения по умолчанию.
+  CI_REPOS: "https://github.com/a1exv1/go-platform-ci,https://gitlab.com/a1exv1/go-platform-ci"
   GOTESTSUM_VERSION: "v1.13.0" # renovate: datasource=go depName=gotest.tools/gotestsum
   GOVULNCHECK_VERSION: "v1.11.0" # renovate: datasource=go depName=golang.org/x/vuln
   GOLANGCI_LINT_VERSION: "v2.16.0" # renovate: datasource=github-releases depName=golangci/golangci-lint
@@ -71,22 +73,23 @@ tasks:
   version-check:
     desc: >-
       Версия вызванного адаптера CI = ?ref= в include общих Taskfile.
-      Переменные: WORKFLOW_REF, WORKFLOW_SHA (обязательны), ALLOWED_REPOS (адреса репозитория ci через запятую)
+      Переменные: WORKFLOW_REF, WORKFLOW_SHA (обязательны), ALLOWED_REPOS (адреса репозитория ci через запятую; по умолчанию CI_REPOS)
     deps: [ci-install]
     requires:
       vars: [WORKFLOW_REF, WORKFLOW_SHA]
     vars:
-      ALLOWED_REPOS: '{{default "" .ALLOWED_REPOS}}'
+      ALLOWED_REPOS: '{{default .CI_REPOS .ALLOWED_REPOS}}'
     cmds:
       - >-
         .bin/platform-ci version-check --workflow-ref {{shellQuote .WORKFLOW_REF}} --workflow-sha {{shellQuote .WORKFLOW_SHA}}
-        {{if .ALLOWED_REPOS}}--allowed-repo {{shellQuote .ALLOWED_REPOS}}{{end}}
+        --allowed-repo {{shellQuote .ALLOWED_REPOS}}
 
   release-check:
     desc: >-
       Проверка перед выпуском: CHANGELOG, теги (git ls-remote), ветка BRANCH не ушла вперёд, CI на коммите
       (CI_WORKFLOW), модуль в proxy.golang.org по SHA. Переменные: VERSION (обязательна), BRANCH (main),
-      CI_WORKFLOW (пусто — без проверки CI), SHA, REPO_URL, TAGS_FILE, RELEASE_PROXY_CHECK (true/false)
+      CI_WORKFLOW (пусто — без проверки CI), SHA, REPO_URL, TAGS_FILE, RELEASE_PROXY_CHECK (true/false),
+      SECOND_CI_URL (адрес проекта второго CI на GitLab; пусто — без проверки)
     deps: [ci-install]
     requires:
       vars: [VERSION]
@@ -100,20 +103,24 @@ tasks:
         --proxy-check={{shellQuote .RELEASE_PROXY_CHECK}}
         {{if .CI_WORKFLOW}}--ci-workflow {{shellQuote .CI_WORKFLOW}}{{end}}
         {{if .TAGS_FILE}}--tags-file {{shellQuote .TAGS_FILE}}{{end}}
+        {{if .SECOND_CI_URL}}--second-ci-url {{shellQuote .SECOND_CI_URL}}{{end}}
         {{if .SHA}}--sha {{shellQuote .SHA}}{{end}} {{if .REPO_URL}}--repo-url {{shellQuote .REPO_URL}}{{end}}
 
   release-publish:
     desc: >-
       Тег и релиз на хостинге после повторной проверки тегов и CHANGELOG; .ci-out/summary/release.md.
-      Переменные: VERSION (обязательна), DRY_RUN (true — только показать), SHA, REPO_URL
+      Переменные: VERSION (обязательна), DRY_RUN (true — только показать), SHA, REPO_URL,
+      SECOND_CI_SKIPPED (true — дописать «Адаптер GitLab в этой версии не проверен.»)
     deps: [ci-install]
     requires:
       vars: [VERSION]
     vars:
       DRY_RUN: '{{default "false" .DRY_RUN}}'
+      SECOND_CI_SKIPPED: '{{default "false" .SECOND_CI_SKIPPED}}'
     cmds:
       - >-
         .bin/platform-ci release-publish --version {{shellQuote .VERSION}} --dry-run={{shellQuote .DRY_RUN}}
+        {{if eq .SECOND_CI_SKIPPED "true"}}--second-ci-skipped{{end}}
         {{if .SHA}}--sha {{shellQuote .SHA}}{{end}} {{if .REPO_URL}}--repo-url {{shellQuote .REPO_URL}}{{end}}
 
   release-notes:
@@ -220,8 +227,10 @@ tasks:
     cmds:
       - go generate ./...
       - git diff --exit-code
+      # .go/ в корне репозитория — кеш модулей и сборки компонентов GitLab: не результат go generate,
+      # даже если его нет в .gitignore.
       - |
-        untracked=$(git ls-files --others --exclude-standard)
+        untracked=$(git ls-files --others --exclude-standard -- ':(top,exclude).go')
         if [ -n "$untracked" ]; then
           echo "go generate создал неотслеживаемые файлы:" >&2
           echo "$untracked" >&2
