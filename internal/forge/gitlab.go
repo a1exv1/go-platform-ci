@@ -121,10 +121,13 @@ func (g *GitLab) do(ctx context.Context, method, path string, in, out any) error
 		if msg == "" {
 			msg = strings.TrimSpace(string(b))
 		}
-		if len(msg) > 200 {
-			msg = msg[:200] + "…"
+		// Сначала убираем токен, потом обрезаем по рунам: иначе токен на границе обрезки утечёт частью,
+		// а обрезка по байтам разрежет UTF-8.
+		msg = g.scrub(msg)
+		if r := []rune(msg); len(r) > 200 {
+			msg = string(r[:200]) + "…"
 		}
-		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, g.scrub(msg))
+		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, msg)
 	}
 	if out != nil {
 		if err := json.Unmarshal(b, out); err != nil {

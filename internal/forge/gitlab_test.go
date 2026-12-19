@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/a1exv1/go-platform-ci/internal/cienv"
 )
@@ -110,6 +111,28 @@ func TestGitLabErrorsHideToken(t *testing.T) {
 		_, err = g.CIStatus(context.Background(), "abc", "main", "")
 		if err == nil || strings.Contains(err.Error(), glToken) {
 			t.Fatalf("HTTP %d: %v", code, err)
+		}
+	}
+}
+
+func TestGitLabErrorTruncationScrubsToken(t *testing.T) {
+	// Токен пересекает границу в 200 символов; перед ним кириллица (2 байта на руну).
+	body := strings.Repeat("ж", 195) + glToken + strings.Repeat("я", 50)
+	g := glServer(t, "PRIVATE-TOKEN", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(500)
+		_, _ = io.WriteString(w, body)
+	})
+	_, err := g.CIStatus(context.Background(), "abc", "main", "")
+	if err == nil {
+		t.Fatal("ошибки нет")
+	}
+	msg := err.Error()
+	if !utf8.ValidString(msg) {
+		t.Fatalf("невалидный UTF-8: %q", msg)
+	}
+	for i := 0; i+8 <= len(glToken); i++ {
+		if strings.Contains(msg, glToken[i:i+8]) {
+			t.Fatalf("фрагмент токена %q в ошибке: %s", glToken[i:i+8], msg)
 		}
 	}
 }
