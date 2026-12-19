@@ -8,13 +8,19 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/a1exv1/go-platform-ci/internal/gitremote"
 	"github.com/a1exv1/go-platform-ci/internal/mirror"
 )
 
 func main() {
-	if err := run(context.Background(), os.Args[1:]); err != nil {
+	// SIGINT/SIGTERM прерывают git, и отложенное удаление файлов ключа успевает выполниться.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "ошибка:", err)
 		os.Exit(1)
 	}

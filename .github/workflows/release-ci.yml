@@ -42,7 +42,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: mirror
+      group: mirror-tag-${{ inputs.version }}
       cancel-in-progress: false
     env:
       VERSION: ${{ inputs.version }}

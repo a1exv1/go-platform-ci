@@ -43,8 +43,8 @@ func (f *fake) run(_ context.Context, env []string, args ...string) ([]byte, err
 	case "push":
 		for _, e := range env {
 			if v, ok := strings.CutPrefix(e, "GIT_SSH_COMMAND="); ok {
-				fields := strings.Fields(v)
-				f.keyFile = fields[2]
+				opts := sshOptions(v)
+				f.keyFile = opts["-i"]
 				st, err := os.Stat(f.keyFile)
 				if err != nil {
 					return nil, err
@@ -52,7 +52,7 @@ func (f *fake) run(_ context.Context, env []string, args ...string) ([]byte, err
 				f.keyMode = st.Mode().Perm()
 				b, _ := os.ReadFile(f.keyFile)
 				f.keyBody = string(b)
-				hosts := fields[len(fields)-1]
+				hosts := "UserKnownHostsFile=" + opts["UserKnownHostsFile"]
 				hb, _ := os.ReadFile(strings.TrimPrefix(hosts, "UserKnownHostsFile="))
 				f.hostsBody = string(hb)
 			}
@@ -234,5 +234,70 @@ func TestVerify(t *testing.T) {
 	}
 	if err := Verify(ctx, byURL(nil), "main", "gh", "gl"); err == nil {
 		t.Error("плохой тег: want error")
+	}
+}
+
+// sshOptions разбирает GIT_SSH_COMMAND как оболочка (одинарные кавычки) и возвращает значения
+// `-i` и `-o ключ=значение`.
+func sshOptions(cmd string) map[string]string {
+	var words []string
+	var cur strings.Builder
+	quoted, in := false, false
+	for _, r := range cmd {
+		switch {
+		case r == '\'':
+			quoted, in = !quoted, true
+		case r == ' ' && !quoted:
+			if in {
+				words = append(words, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if in {
+		words = append(words, cur.String())
+	}
+	opts := map[string]string{}
+	for i := 0; i+1 < len(words); i++ {
+		switch words[i] {
+		case "-i":
+			opts["-i"] = words[i+1]
+		case "-o":
+			k, v, _ := strings.Cut(words[i+1], "=")
+			opts[k] = v
+		}
+	}
+	return opts
+}
+
+func TestPushTempDirWithSpace(t *testing.T) {
+	dir := t.TempDir() + "/with space"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &fake{local: sha1}
+	if err := Push(context.Background(), deps(f, dir), "u", "refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(f.keyFile, dir) || f.keyMode != 0o600 || f.hostsBody != KnownHosts {
+		t.Errorf("путь с пробелом разобран неверно: %q mode %o", f.keyFile, f.keyMode)
+	}
+}
+
+func TestPushTempDirWithQuoteRejected(t *testing.T) {
+	dir := t.TempDir() + "/it's"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &fake{local: sha1}
+	if err := Push(context.Background(), deps(f, dir), "u", "refs/heads/main"); err == nil {
+		t.Fatal("want error")
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("файлы не удалены: %v", ents)
 	}
 }

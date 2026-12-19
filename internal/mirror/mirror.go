@@ -133,10 +133,7 @@ func sshEnv(d Deps, key string) (env []string, cleanup func(), err error) {
 			return "", fmt.Errorf("временный файл: %w", err)
 		}
 		files = append(files, f.Name())
-		if err := f.Chmod(0o600); err != nil {
-			_ = f.Close()
-			return "", fmt.Errorf("права на %s: %w", f.Name(), err)
-		}
+		// os.CreateTemp создаёт файл с правами 0600, отдельный Chmod не нужен.
 		if _, err := f.WriteString(content); err != nil {
 			_ = f.Close()
 			return "", errors.New("запись временного файла не удалась")
@@ -156,7 +153,12 @@ func sshEnv(d Deps, key string) (env []string, cleanup func(), err error) {
 		cleanup()
 		return nil, nil, err
 	}
-	ssh := fmt.Sprintf("ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=%s",
+	// GIT_SSH_COMMAND разбирает оболочка: пути — в одинарных кавычках, а путь с кавычкой отвергается.
+	if strings.ContainsRune(keyFile+hostsFile, '\'') {
+		cleanup()
+		return nil, nil, errors.New("в пути временного файла есть одинарная кавычка")
+	}
+	ssh := fmt.Sprintf("ssh -i '%s' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o 'UserKnownHostsFile=%s'",
 		keyFile, hostsFile)
 	return []string{"GIT_SSH_COMMAND=" + ssh}, cleanup, nil
 }

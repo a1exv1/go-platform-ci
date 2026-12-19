@@ -311,3 +311,39 @@ func TestCIOkNeedsAll(t *testing.T) {
 		}
 	}
 }
+
+// Группы concurrency отправки main и отправки тега различаются: в общей группе GitHub держит не больше
+// одного ожидающего запуска, и push в main отменил бы ожидающую отправку тега выпуска.
+func TestMirrorConcurrencyGroupsDiffer(t *testing.T) {
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	type conc struct {
+		Group string `yaml:"group"`
+	}
+	var m struct {
+		Concurrency conc `yaml:"concurrency"`
+	}
+	if err := yaml.Unmarshal(read("mirror.yml"), &m); err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Jobs map[string]struct {
+			Concurrency conc `yaml:"concurrency"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(read("release-ci.yml"), &r); err != nil {
+		t.Fatal(err)
+	}
+	tag := r.Jobs["mirror"].Concurrency.Group
+	if m.Concurrency.Group == "" {
+		t.Fatal("в mirror.yml нет concurrency.group")
+	}
+	if tag != "" && tag == m.Concurrency.Group {
+		t.Errorf("группа %q общая у mirror.yml и release-ci.yml", tag)
+	}
+}
