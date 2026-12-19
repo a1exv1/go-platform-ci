@@ -33,12 +33,11 @@ type Status struct {
 type Forge interface {
 	// CIStatus — итог последнего запуска CI по push на коммите sha в ветке ref.
 	// GitHub: GET /repos/{repo}/actions/workflows/{workflow}/runs?head_sha&branch&event=push&per_page=1.
-	// GitLab: GET /projects/:id/pipelines?sha&ref, workflow не используется (проверить в ci-3).
+	// GitLab: GET /projects/:id/pipelines?sha&ref&per_page=1&order_by=id&sort=desc, workflow не используется.
 	CIStatus(ctx context.Context, sha, ref, workflow string) (Status, error)
 	// CreateRelease создаёт тег tag на коммите sha и релиз с заголовком tag и текстом notes; возвращает адрес релиза.
 	// GitHub: POST /repos/{repo}/releases {tag_name, target_commitish, name, body}.
-	// GitLab: POST /projects/:id/releases {tag_name, ref, name, description}; права CI_JOB_TOKEN
-	// на создание релиза и тега — проверить в ci-3.
+	// GitLab: POST /projects/:id/releases {tag_name, ref, name, description}.
 	CreateRelease(ctx context.Context, tag, sha, notes string) (url string, err error)
 }
 
@@ -53,6 +52,9 @@ type Options struct {
 	APIURL string
 	// Repo — owner/repo (GitHub) или путь проекта (GitLab); пусто — из окружения CI.
 	Repo string
+	// AllowAnonymous — разрешить работу без токена (чтение CI-статуса публичного проекта).
+	// Без него отсутствие токена — ошибка.
+	AllowAnonymous bool
 }
 
 // New выбирает реализацию по o.Kind или по e.Host.
@@ -87,7 +89,26 @@ func New(e cienv.Env, getenv func(string) string, o Options) (Forge, error) {
 		}
 		return &GitHub{API: strings.TrimRight(api, "/"), Repo: repo, Token: token, Client: client}, nil
 	case "gitlab":
-		return nil, errors.New("операции хостинга для GitLab будут в go-platform-ci v0.4")
+		api := o.APIURL
+		if api == "" {
+			api = getenv("CI_API_V4_URL")
+		}
+		if api == "" {
+			api = gitlabAPIFromServer(e.ServerURL)
+		}
+		if repo == "" {
+			return nil, errors.New("не задан путь проекта (нет CI_PROJECT_PATH): укажите --repo")
+		}
+		g := &GitLab{API: strings.TrimRight(api, "/"), Project: repo, Client: client}
+		switch {
+		case getenv("GITLAB_TOKEN") != "":
+			g.Token, g.TokenHeader = getenv("GITLAB_TOKEN"), "PRIVATE-TOKEN"
+		case getenv("CI_JOB_TOKEN") != "":
+			g.Token, g.TokenHeader = getenv("CI_JOB_TOKEN"), "JOB-TOKEN"
+		case !o.AllowAnonymous:
+			return nil, errors.New("нет токена GitLab: задайте GITLAB_TOKEN или CI_JOB_TOKEN")
+		}
+		return g, nil
 	case "", "local":
 		return nil, errors.New("хостинг не определён (запуск вне CI): укажите --forge github|gitlab")
 	default:
@@ -102,4 +123,13 @@ func githubAPIFromServer(server string) string {
 		return "https://api.github.com"
 	}
 	return s + "/api/v3"
+}
+
+// gitlabAPIFromServer: пусто → gitlab.com, иначе <сервер>/api/v4.
+func gitlabAPIFromServer(server string) string {
+	s := strings.TrimRight(server, "/")
+	if s == "" {
+		return "https://gitlab.com/api/v4"
+	}
+	return s + "/api/v4"
 }

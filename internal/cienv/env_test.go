@@ -145,3 +145,13 @@ func TestNoticeLine(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestErrorLineGitLab(t *testing.T) {
+	e := Env{Host: "gitlab"}
+	if got := e.ErrorLine("release-check", "a\nb"); got != "" {
+		t.Fatalf("ErrorLine: %q", got)
+	}
+	if got := e.NoticeLine("release-check", "a\nb"); got != "" {
+		t.Fatalf("NoticeLine: %q", got)
+	}
+}

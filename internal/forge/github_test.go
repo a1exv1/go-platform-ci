@@ -137,7 +137,6 @@ func TestNew(t *testing.T) {
 		o Options
 		g func(string) string
 	}{
-		"gitlab — v0.4":   {cienv.Env{Host: "gitlab"}, Options{}, get},
 		"вне CI":          {cienv.Env{Host: "local"}, Options{}, get},
 		"неизвестный":     {cienv.Env{Host: "local"}, Options{Kind: "gitea"}, get},
 		"без токена":      {cienv.Env{Host: "github", Repository: "o/r"}, Options{}, func(string) string { return "" }},
