@@ -3,6 +3,8 @@
 package fixtures
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -483,4 +485,32 @@ func TestFixtureService(t *testing.T) {
 			t.Fatalf("подсказки про MAIN_PACKAGE нет:\n%s", tail(out, 20))
 		}
 	})
+}
+
+// TestFixtureToolsDownloaded: gotestsum и golangci-lint ставятся platform-ci tool в .bin/tools/<имя>/<версия>/,
+// а .bin/golangci-lint — тот же файл (жёсткая ссылка) или копия с тем же sha256.
+func TestFixtureToolsDownloaded(t *testing.T) {
+	parallel(t)
+	dir := makeCopy(t, "go-library")
+	o, err := task(t, dir, "test", "lint")
+	expect(t, true, o, err)
+
+	gotestsum := filepath.Join(dir, ".bin", "tools", "gotestsum", "v1.13.0", "gotestsum")
+	lint := filepath.Join(dir, ".bin", "tools", "golangci-lint", "v2.16.0", "golangci-lint")
+	for _, p := range []string{gotestsum, lint} {
+		if !fileExists(p) {
+			t.Fatalf("нет %s:\n%s", p, tail(o, 20))
+		}
+	}
+	sum := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	}
+	if sum(filepath.Join(dir, ".bin", "golangci-lint")) != sum(lint) {
+		t.Fatal(".bin/golangci-lint отличается от бинарника golangci-lint v2.16.0")
+	}
 }

@@ -8,12 +8,9 @@ version: "3"
 # go.yml не включается отсюда: во вложенном include Task запускает задачи go.yml не в каталоге
 # сервиса (для git-адреса — в родительском каталоге, для локального пути — в taskfiles/).
 # Логика платформы — в CLI platform-ci той же версии, он ставится в ./.bin (задача ci-install-service).
-# Остальные инструменты запускаются через go run <пакет>@<версия>; версии обновляет Renovate.
+# Инструменты — через platform-ci tool (манифест toolset/manifest.yaml, версии обновляет Renovate).
 
 vars:
-  GO_ARCH_LINT_VERSION: "v1.19.3" # renovate: datasource=go depName=github.com/fe3dback/go-arch-lint
-  BUF_VERSION: "v1.76.0" # renovate: datasource=go depName=github.com/bufbuild/buf
-  KO_VERSION: "v0.19.2" # renovate: datasource=go depName=github.com/google/ko
   KO_BASE_IMAGE: "gcr.io/distroless/static-debian13:nonroot" # renovate: datasource=docker depName=gcr.io/distroless/static-debian13
 
 tasks:
@@ -71,13 +68,15 @@ tasks:
 
   arch-lint:
     desc: Архитектурные правила из .go-arch-lint.yml (go-arch-lint check)
+    deps: [ci-install-service]
     cmds:
-      - go run github.com/fe3dback/go-arch-lint@{{.GO_ARCH_LINT_VERSION}} check --project-path .
+      - .bin/platform-ci tool run go-arch-lint -- check --project-path .
 
   proto-lint:
     desc: buf lint по buf.yaml
+    deps: [ci-install-service]
     cmds:
-      - go run github.com/bufbuild/buf/cmd/buf@{{.BUF_VERSION}} lint
+      - .bin/platform-ci tool run buf -- lint
 
   proto-breaking:
     desc: >-
@@ -87,7 +86,7 @@ tasks:
     deps: [ci-install-service]
     cmds:
       - >-
-        .bin/platform-ci proto-breaking --buf-version {{.BUF_VERSION}} --base {{shellQuote (default "main" .BASE)}}
+        .bin/platform-ci proto-breaking --base {{shellQuote (default "main" .BASE)}}
         {{if .BUF_AGAINST}}--against {{shellQuote .BUF_AGAINST}}{{end}}
 
   image:
@@ -101,7 +100,7 @@ tasks:
       PUSH: '{{default "false" .PUSH}}'
     cmds:
       - >-
-        .bin/platform-ci image --ko-version {{.KO_VERSION}} --base-image {{shellQuote .KO_BASE_IMAGE}}
+        .bin/platform-ci image --base-image {{shellQuote .KO_BASE_IMAGE}}
         --buildinfo-package {{shellQuote .BUILDINFO_PACKAGE}} --push={{shellQuote .PUSH}}
         {{if .MAIN_PACKAGE}}--main {{shellQuote .MAIN_PACKAGE}}{{end}}
         {{if .VERSION}}--version {{shellQuote .VERSION}}{{end}} {{if .COMMIT}}--commit {{shellQuote .COMMIT}}{{end}}
@@ -114,4 +113,4 @@ tasks:
       CI_REGISTRY_PASSWORD; пароль только через stdin. Нужен перед image с PUSH=true
     deps: [ci-install-service]
     cmds:
-      - .bin/platform-ci registry-login --ko-version {{.KO_VERSION}}
+      - .bin/platform-ci registry-login

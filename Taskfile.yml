@@ -3,6 +3,7 @@ version: "3"
 # Задачи самого репозитория ci. Общие задачи Go (lint, test, test-integration, tidy-check, vuln…)
 # подключены из taskfiles/go.yml по локальному пути: корень — такой же модуль платформы, как потребители,
 # а platform-ci собирается из рабочей копии.
+# Инструменты — через platform-ci tool (манифест toolset/manifest.yaml и дополнение .platform-tools.yaml).
 # Интеграционные тесты (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/:
 # нужны Docker и сеть. Тесты пресетов Renovate — тег renovate: нужны Node.js 24.10+ (npx) и сеть.
 
@@ -12,7 +13,6 @@ includes:
     flatten: true
 
 vars:
-  ACTIONLINT_VERSION: "v1.7.12" # renovate: datasource=go depName=github.com/rhysd/actionlint
   ZIZMOR_VERSION: "1.33.1" # renovate: datasource=pypi depName=zizmor
   RENOVATE_VERSION: "45.40.1" # renovate: datasource=npm depName=renovate
   # Зеркало ci на gitlab.com: отправка — по ssh (ключ в секрете GITLAB_MIRROR_SSH_KEY), сверка — по https.
@@ -23,11 +23,12 @@ vars:
 tasks:
   lint-ci:
     desc: Линтеры workflows и пресетов Renovate (actionlint, zizmor, renovate-config-validator)
+    deps: [ci-install]
     cmds:
       - npx --yes --package renovate@{{.RENOVATE_VERSION}} renovate-config-validator --strict renovate/*.json renovate.json
       # shellcheck и pyflakes отключены: на раннере GitHub они есть, локально — не всегда,
       # а task lint-ci обязан давать одинаковый результат локально и в CI.
-      - go run github.com/rhysd/actionlint/cmd/actionlint@{{.ACTIONLINT_VERSION}} -shellcheck= -pyflakes=
+      - .bin/platform-ci tool run actionlint -- -shellcheck= -pyflakes=
       # Онлайн-аудиты zizmor выполняются, если задан GH_TOKEN (в CI задан всегда).
       - uvx zizmor@{{.ZIZMOR_VERSION}} --min-severity medium .github/workflows
 
