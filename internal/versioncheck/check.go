@@ -26,8 +26,8 @@ type Options struct {
 
 var (
 	shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	// semverTagRe: тег — только vX.Y.Z[-pre][+build]; всё остальное — SHA или ветка.
-	// semverTagRe — голый тег vX.Y.Z (компонент GitLab передаёт ref без refs/tags/).
+	// semverTagRe — голый тег vX.Y.Z[-pre][+build] (компонент GitLab передаёт ref без refs/tags/);
+	// всё остальное — SHA или ветка.
 	semverTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 )
 
