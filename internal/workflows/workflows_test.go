@@ -43,6 +43,7 @@ type job struct {
 	Needs       any            `yaml:"needs"`
 	Permissions any            `yaml:"permissions"`
 	Concurrency any            `yaml:"concurrency"`
+	Env         map[string]any `yaml:"env"`
 	Steps       []step         `yaml:"steps"`
 }
 
@@ -364,15 +365,31 @@ var (
 	taskArchiveRe = regexp.MustCompile(`https://github\.com/go-task/task/releases/download/`)
 )
 
-// commentRe — комментарий YAML до конца строки (перед # пробел или начало строки).
-var commentRe = regexp.MustCompile(`(^|\s)#.*$`)
+// stripComment убирает комментарий YAML: # в начале строки или после пробела и вне кавычек.
+// # внутри кавычек («echo "a #b"») — часть команды, и то, что идёт после него, проверяется.
+func stripComment(line string) string {
+	var quote rune
+	for i, r := range line {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
+			return line[:i]
+		}
+	}
+	return line
+}
 
 // toolBuildErrors — строки файла (без комментариев), которые собирают инструмент из исходников
 // или скачивают curl что-то, кроме архива Task.
 func toolBuildErrors(name, src string) []string {
 	var errs []string
 	for i, line := range strings.Split(src, "\n") {
-		code := strings.TrimSpace(commentRe.ReplaceAllString(line, ""))
+		code := strings.TrimSpace(stripComment(line))
 		if toolBuildRe.MatchString(code) {
 			errs = append(errs, fmt.Sprintf("%s:%d: go install/go run — инструменты ставит platform-ci tool, platform-ci — ci-install:\n%s", name, i+1, code))
 		}
@@ -413,9 +430,11 @@ func TestThinNoToolBuildsFixtures(t *testing.T) {
 - run: go run github.com/a/b@v1 x
 - curl -fsSL https://example.com/tool.tar.gz
 - run: task go-install-x # имя задачи — не go install
+- run: echo "a #b" && go run github.com/a/b@v1
+- run: echo 'a #b' && curl -fsSL https://example.com/x # комментарий
 `
 	got := strings.Join(toolBuildErrors("f.yml", src), "\n")
-	for _, want := range []string{"f.yml:4: go install", "f.yml:5: go install/go run", "f.yml:6: curl"} {
+	for _, want := range []string{"f.yml:4: go install", "f.yml:5: go install/go run", "f.yml:6: curl", "f.yml:8: go install/go run", "f.yml:9: curl"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("нет %q в:\n%s", want, got)
 		}
@@ -490,10 +509,13 @@ func TestReleaseAssetsWiring(t *testing.T) {
 			if !strings.Contains(s.If, "inputs.assets-task != ''") {
 				t.Errorf("release.yml: шаг assets-task без условия на вход: if: %q", s.If)
 			}
-			for k, v := range s.Env {
-				val := fmt.Sprint(v)
-				if strings.Contains(k, "TOKEN") || strings.Contains(val, "token") || strings.Contains(val, "secrets.") {
-					t.Errorf("release.yml: у шага assets-task в env токен %s: %s", k, val)
+			// Токен шагу достаётся и из env задачи, и из env workflow.
+			for where, env := range map[string]map[string]any{"шага": s.Env, "задачи publish": pub.Env, "workflow": all["release.yml"].Env} {
+				for k, v := range env {
+					val := fmt.Sprint(v)
+					if strings.Contains(k, "TOKEN") || strings.Contains(val, "token") || strings.Contains(val, "secrets.") {
+						t.Errorf("release.yml: шаг assets-task получает токен из env %s: %s=%s", where, k, val)
+					}
 				}
 			}
 		case strings.Contains(s.Run, "release-publish"):

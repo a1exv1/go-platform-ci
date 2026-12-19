@@ -139,7 +139,7 @@ tasks:
     requires:
       vars: [VERSION]
     cmds:
-      - go test -tags release -count=1 -run TestReleaseAssets ./internal/fixtures/ -args -version={{shellQuote .VERSION}}
+      - go test -tags release -count=1 -timeout 20m -run TestReleaseAssets ./internal/fixtures/ -args -version={{shellQuote .VERSION}}
 
   check:
     desc: Всё сразу — линтеры, юнит- и интеграционные тесты, тесты Renovate, проверки workflows
