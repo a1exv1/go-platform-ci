@@ -24,6 +24,7 @@
 - Дополнение манифеста `.platform-tools.yaml` в каталоге модуля: новая запись добавляется, запись с тем же именем заменяет встроенную целиком. Пресеты Renovate обновляют его так же, как манифест.
 - Бинарники `platform-ci` во вложениях выпуска `ci`: `linux/amd64`, `linux/arm64`, `darwin/arm64`, `darwin/amd64` и `checksums.txt`. Задачи корневого Taskfile `dist` (сборка с `-trimpath -buildvcs=false`, закреплённое окружение сборки, Go ровно `DIST_GO_VERSION`) и `dist-check` (формат и архитектура, `version` = тег; до публикации).
 - Release создаётся атомарно: черновик, загрузка вложений, публикация (проверено: черновик и вложение тега не создают). `forge.CreateRelease` и `release-publish --assets-dir` принимают вложения (`ASSETS_DIR` у задачи `release-publish`); `checksums.txt` обязателен и покрывает все файлы. Вход `assets-task` у `release.yml`. Выпуск `ci` теперь требует включённых Immutable releases.
+- Задача `dist-dry-run` корневого Taskfile и одноимённая задача `ci.yml` (PR и `main`): `dist VERSION=v0.0.0` с `dist-check` и `release-publish --dry-run --assets-dir dist` на временном CHANGELOG и пустом репозитории тегов — путь вложений проверяется до выпуска, без токена.
 - Задача `release-assets` в `ci.yml` на теге: вложения совпадают с `checksums.txt`, `platform-ci_linux_amd64 version` = тег, `dist` пересобирается из исходника тега и совпадает побайтно (воспроизводимость).
 - Задачи `ci-install` и `ci-install-service`: переменные `PLATFORM_CI_RELEASES_URL` (адрес вложений выпусков; точка для будущего зеркала) и служебная `PLATFORM_CI_INSTALL_REF` (для тестов). README: таблицы переменных `ASSETS_DIR`, `SECOND_CI_SKIPPED`, раздел «Инструменты и `platform-ci`».
 - Тесты: `toolset`, `tool`, `forge` (вложения), `distcheck`, живая проверка манифеста против выпусков, `ci-install` против `httptest`, извлечение манифеста Renovate. Тест тонкости запрещает в workflows и компонентах `go install`, `go run` пакетов и `curl` чего-либо, кроме архива Task.
@@ -35,12 +36,14 @@
 - `gotestsum`, `govulncheck`, `go-arch-lint`, `buf`, `ko` запускаются через `platform-ci tool run`; govulncheck — `go run` той же версии (у него нет выпусков с вложениями), в логе одна строка с причиной. Ошибка скачивания или несовпадение хеша — ошибка, молчаливого перехода на `go run` нет.
 - Фикстуры используют общий каталог инструментов `<репозиторий>/.bin/tools`.
 - Пресеты Renovate: из `taskfiles/*.yml` и `Taskfile.yml` уходят строки версий инструментов, добавлен менеджер для манифеста и `.platform-tools.yaml`.
+- `release-publish` после публикации релиза читает тег до пяти раз с паузами (в сумме до 30 с): ls-remote видит тег не сразу. Если тег так и не виден, ошибка говорит, что релиз опубликован, и называет команды проверки и запуска CI на теге.
 - Релиз GitHub: перед удалением черновика после сбоя публикации выпуск читается и удаляется только при `draft: true`, иначе ошибка «проверьте вручную».
 - Расхождение адаптеров: `assets-task` есть у `release.yml` и нет у `templates/release.yml` (вложения на GitLab не поддерживаются; условие снятия — README, «Перенос проекта между GitHub и GitLab»).
 
 ### Что сделать руками
 
 - Новое требование к окружению: исходящий доступ к `github.com` и CDN вложений выпусков. Без него `ci-install` и `tool` падают с понятным текстом, перехода на компиляцию нет.
+- `ci-install` по тегу требует `curl` и `sha256sum` (или `shasum`) на машине и в образе CI; раньше хватало Go. Образы `golang:` на Debian и раннеры GitHub их содержат, в `golang:*-alpine` `curl` нужно поставить (`apk add curl`).
 - Проекты, задававшие переменные версий инструментов или флаги `--ko-version`/`--buf-version`: перейти на `.platform-tools.yaml` (таблица выше).
 - Каталог `.bin/` (теперь с `.bin/tools`) уже в `.gitignore` потребителей, менять `.gitignore` не нужно.
 - Для выпуска `ci`: Immutable releases в репозитории должны оставаться включёнными.

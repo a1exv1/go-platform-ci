@@ -548,7 +548,9 @@ tools:
 
 Для отладки `tool run --version V <имя>` запускает ту же версию через `go run` (хеша нет, строка в логе называет причину). Постоянное перекрытие версии — только записью в `.platform-tools.yaml`.
 
-**Требование к сети:** исходящий доступ к `github.com` и CDN вложений выпусков (раньше хватало `proxy.golang.org`). Режима «только из исходников» нет. Зеркало выпусков — будущая работа: точка подключения — переменная `PLATFORM_CI_RELEASES_URL` у `ci-install` (адрес вложений выпусков `ci`).
+**Требование к сети:** исходящий доступ к `github.com` и CDN вложений выпусков (раньше хватало `proxy.golang.org`). Режима «только из исходников» нет.
+
+**Требование к окружению:** `ci-install` по тегу вызывает `curl` и `sha256sum` (или `shasum`), поэтому они нужны на машине разработчика и в образе CI. Образы `golang:` на Debian (их используют компоненты платформы) и раннеры GitHub их содержат. В `golang:*-alpine` `curl` нет: в собственных задачах на таком образе его нужно поставить (`apk add curl`). Зеркало выпусков — будущая работа: точка подключения — переменная `PLATFORM_CI_RELEASES_URL` у `ci-install` (адрес вложений выпусков `ci`).
 
 ## Задачи Taskfile
 
@@ -854,6 +856,7 @@ task test-contract CI=github DIR=<каталог>  # сверка .ci-out/ фи�
 task mirror-push REF=refs/heads/main        # отправка в зеркало; ключ — GITLAB_MIRROR_SSH_KEY
 task mirror-verify TAG=vX.Y.Z               # тег на GitHub и в зеркале указывает на один SHA
 task dist VERSION=vX.Y.Z                    # бинарники выпуска platform-ci в dist/ и проверка dist-check (нужен Go ровно DIST_GO_VERSION)
+task dist-dry-run                           # путь вложений до выпуска: dist v0.0.0, dist-check, release-publish --dry-run --assets-dir dist
 task release-assets VERSION=vX.Y.Z          # проверка опубликованного выпуска: вложения и побайтная пересборка dist (сеть)
 ```
 
@@ -863,7 +866,8 @@ task release-assets VERSION=vX.Y.Z          # проверка опублико�
 - `internal/workflows` проверяет workflows. Тест тонкости: в `run:` reusable workflows и в `script`, `before_script` компонентов `templates/` одна строка без `if`, `case`, `for`, `while`, `jq`, `sed`, `awk`, `;`, `&&`, `||`, `$(`, обратных кавычек и `${{` — логика уходит в `platform-ci` и Taskfile; `go install`, `go run` пакетов (кроме `./internal/cmd/mirror` в корневом Taskfile) и `curl` чего-либо, кроме архива Task, в адаптерах запрещены; выражения в `if`, `outputs`, `with`, `env`, `strategy` — язык адаптера, `ci.yml` и `.gitlab-ci.yml` самого репозитория исключены; интерполяции `$[[ … ]]` в `script` запрещены (входы — через `variables:`). Кроме того: ключи `with:` есть среди входов вызываемого workflow, reusable workflows не вызывают соседей через `./` (только `$/`), в `concurrency` нет `github.job`, все задачи `ci.yml` перечислены в `needs` у `ci-ok`.
 - Самопроверка адаптера GitLab — корневой `.gitlab-ci.yml`, выполняется только в зеркале: компоненты подключаются из того же коммита (`$CI_COMMIT_SHA`) на фикстуры `tests/`, задача `contract` сверяет `.ci-out/`. Образ `fixture-service` публикуется в реестр зеркала при каждом push в `main`, прошедшем фильтр `changes`, и при ручном прогоне — старые образы убирает политика очистки реестра (Settings → Packages and registries → Cleanup policies в проекте зеркала; порядок настройки — в [дизайне](docs/superpowers/specs/2026-12-19-ci-v0.4-gitlab-design.md), «Действия пользователя»).
 - Тест `internal/fixtures` с тегом `integration` сверяет манифест с живыми выпусками (файл сумм каждой записи против `checksums_sha256`, имена вложений для четырёх платформ, `--version` бинарника платформы раннера) и гоняет ветку скачивания `ci-install` против `httptest`; фикстуры используют общий каталог инструментов `.bin/tools` репозитория.
-- `dist` собирает с `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` и закреплённым окружением сборки (`GOENV=off`, `GOFLAGS=`, `GOAMD64=v1`, `GOARM64=v8.0` и др.); сборка воспроизводима, `release-assets` на теге это проверяет (ADR 0006).
+- `dist` собирает с `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` и закреплённым окружением сборки (`GOENV=off`, `GOWORK=off`, `GOFLAGS=`, `GOAMD64=v1`, `GOARM64=v8.0` и др.); сборка воспроизводима, `release-assets` на теге это проверяет (ADR 0006).
+- Задача `dist-dry-run` в `ci.yml` (PR и `main`) проверяет путь вложений до выпуска без токена: `dist VERSION=v0.0.0` с `dist-check`, затем `release-publish --dry-run --assets-dir dist`. Раздел версии — во временном CHANGELOG, теги — из пустого временного репозитория: настоящие CHANGELOG и теги выпуск `v0.0.0` не пропустят. Готовность CHANGELOG проверяет `release-check` при выпуске.
 - Новая задача в `ci.yml` добавляется в `needs` задачи `ci-ok` — это единственная обязательная проверка `main`.
 
 ## Лицензия

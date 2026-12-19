@@ -96,7 +96,7 @@
   - теги вида `v1`, `v1.2`, `v1.2.3`;
   - закрепление SHA с тегом в комментарии (`helpers:pinGitHubActionDigests`);
   - поддерживает `actions.lock`.
-- Версии вне стандартных файлов (матрица Go во входах workflow, `GOLANGCI_LINT_VERSION`) обновляет regex в `customManagers`, как в `core`.
+- Версии вне стандартных файлов (матрица Go во входах workflow; до v0.5 — и переменные версий инструментов вроде `GOLANGCI_LINT_VERSION`) обновляет regex в `customManagers`, как в `core`. С v0.5 версии инструментов — в манифесте `toolset/manifest.yaml` и `.platform-tools.yaml`, их обновляет отдельный менеджер (ADR 0006).
 
 ## 7. Taskfile: удалённые Taskfile
 
