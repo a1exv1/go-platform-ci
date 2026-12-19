@@ -2,6 +2,8 @@ package distcheck
 
 import (
 	"crypto/sha256"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -190,4 +192,102 @@ func TestDistCheckRunError(t *testing.T) {
 func TestDistCheckUnknownRunner(t *testing.T) {
 	dir := distDir(t, nil)
 	wantErr(t, Check(dir, "v1.2.3", "windows", "amd64", runPrints("v1.2.3")), "windows/amd64")
+}
+
+// replaceBinary заменяет бинарник name в dir на data и пересчитывает его строку в checksums.txt,
+// чтобы проверка дошла до формата файла.
+func replaceBinary(t *testing.T, dir, name string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var sums strings.Builder
+	for _, p := range Platforms {
+		n := BinaryName(p.OS, p.Arch)
+		b, err := os.ReadFile(filepath.Join(dir, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(b)
+		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(sum[:]), n)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ChecksumsFile), []byte(sums.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeChecksums(t *testing.T, dir string, edit func(string) string) {
+	t.Helper()
+	path := filepath.Join(dir, ChecksumsFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(edit(string(data))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDistCheckWrongELFType — разделяемая библиотека (ET_DYN) и объектный файл (ET_REL) вместо
+// исполняемого: e_type (смещение 16, little-endian) в настоящем бинарнике заменён.
+func TestDistCheckWrongELFType(t *testing.T) {
+	for _, typ := range []elf.Type{elf.ET_DYN, elf.ET_REL} {
+		dir := distDir(t, nil)
+		data, err := os.ReadFile(filepath.Join(dir, "platform-ci_linux_amd64"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary.LittleEndian.PutUint16(data[16:], uint16(typ))
+		replaceBinary(t, dir, "platform-ci_linux_amd64", data)
+		wantErr(t, Check(dir, "v1.2.3", "darwin", "arm64", runPrints("v1.2.3")), "platform-ci_linux_amd64", "ET_EXEC", typ.String())
+	}
+}
+
+func TestDistCheckGarbage(t *testing.T) {
+	for _, name := range []string{"platform-ci_linux_arm64", "platform-ci_darwin_amd64"} {
+		dir := distDir(t, nil)
+		replaceBinary(t, dir, name, []byte("не бинарник"))
+		want := map[bool]string{true: "не ELF", false: "не Mach-O"}[strings.Contains(name, "linux")]
+		wantErr(t, Check(dir, "v1.2.3", "linux", "amd64", runPrints("v1.2.3")), name, want)
+	}
+}
+
+func TestDistCheckNotExecutable(t *testing.T) {
+	dir := distDir(t, nil)
+	if err := os.Chmod(filepath.Join(dir, "platform-ci_darwin_arm64"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, Check(dir, "v1.2.3", "linux", "amd64", runPrints("v1.2.3")), "platform-ci_darwin_arm64", "бита исполнения")
+}
+
+func TestDistCheckMalformedLine(t *testing.T) {
+	dir := distDir(t, nil)
+	writeChecksums(t, dir, func(s string) string {
+		return strings.Replace(s, "  platform-ci_linux_amd64", " platform-ci_linux_amd64", 1)
+	})
+	wantErr(t, Check(dir, "v1.2.3", "linux", "amd64", runPrints("v1.2.3")), "checksums.txt:", "не в формате sha256sum")
+}
+
+func TestDistCheckDuplicateLine(t *testing.T) {
+	dir := distDir(t, nil)
+	writeChecksums(t, dir, func(s string) string { return s + strings.SplitAfter(s, "\n")[0] })
+	wantErr(t, Check(dir, "v1.2.3", "linux", "amd64", runPrints("v1.2.3")), "повторяется")
+}
+
+func TestDistCheckNoChecksums(t *testing.T) {
+	dir := distDir(t, nil)
+	if err := os.Remove(filepath.Join(dir, ChecksumsFile)); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, Check(dir, "v1.2.3", "linux", "amd64", runPrints("v1.2.3")), "файл сумм", ChecksumsFile)
+}
+
+func TestCheckFormatUnknownArch(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin"} {
+		data, err := os.ReadFile(filepath.Join(builtBinaries(t), BinaryName(goos, "amd64")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantErr(t, checkFormat("x", data, Platform{goos, "386"}), "неизвестная архитектура 386")
+	}
 }

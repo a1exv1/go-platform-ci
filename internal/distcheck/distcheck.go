@@ -41,8 +41,9 @@ func BinaryName(goos, goarch string) string {
 var checksumLine = regexp.MustCompile(`^([0-9a-f]{64})  (\S+)$`)
 
 // Check проверяет каталог dir: в нём ровно четыре бинарника и checksums.txt, суммы сходятся,
-// каждый бинарник — исполняемый файл своей ОС и архитектуры. Бинарник платформы goos/goarch
-// (платформы раннера) запускается через run, и его вывод должен быть равен version.
+// каждый бинарник — исполняемый файл (бит исполнения, тип файла) своей ОС и архитектуры.
+// Бинарник платформы goos/goarch (платформы раннера) запускается через run, и его вывод
+// должен быть равен version.
 func Check(dir, version, goos, goarch string, run func(path string) (string, error)) error {
 	want := map[string]Platform{}
 	for _, p := range Platforms {
@@ -80,6 +81,11 @@ func Check(dir, version, goos, goarch string, run func(path string) (string, err
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			continue
+		}
+		// Бит исполнения проверяется у локального dist до публикации. Вложения выпуска режим файла
+		// не хранят: после скачивания его ставит установщик.
+		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o111 == 0 {
+			errs = append(errs, fmt.Errorf("%s: нет бита исполнения (%s)", name, info.Mode().Perm()))
 		}
 		if sum, ok := sums[name]; !ok {
 			errs = append(errs, fmt.Errorf("%s: нет строки в %s", name, ChecksumsFile))
@@ -135,7 +141,10 @@ func checkFormat(name string, data []byte, p Platform) error {
 		if err != nil {
 			return fmt.Errorf("%s: не ELF: %w", name, err)
 		}
-		want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[p.Arch]
+		want, ok := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[p.Arch]
+		if !ok {
+			return fmt.Errorf("%s: неизвестная архитектура %s", name, p.Arch)
+		}
 		if f.Type != elf.ET_EXEC || f.Class != elf.ELFCLASS64 || f.Machine != want {
 			return fmt.Errorf("%s: ожидался ELF %s %s %s, получен %s %s %s",
 				name, elf.ET_EXEC, elf.ELFCLASS64, want, f.Type, f.Class, f.Machine)
@@ -145,7 +154,10 @@ func checkFormat(name string, data []byte, p Platform) error {
 		if err != nil {
 			return fmt.Errorf("%s: не Mach-O: %w", name, err)
 		}
-		want := map[string]macho.Cpu{"amd64": macho.CpuAmd64, "arm64": macho.CpuArm64}[p.Arch]
+		want, ok := map[string]macho.Cpu{"amd64": macho.CpuAmd64, "arm64": macho.CpuArm64}[p.Arch]
+		if !ok {
+			return fmt.Errorf("%s: неизвестная архитектура %s", name, p.Arch)
+		}
 		if f.Type != macho.TypeExec || f.Cpu != want {
 			return fmt.Errorf("%s: ожидался Mach-O %s %s, получен %s %s", name, macho.TypeExec, want, f.Type, f.Cpu)
 		}
