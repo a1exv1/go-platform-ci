@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
 Второй тонкий адаптер — компоненты GitLab CI/CD с теми же входами, задачами и файлами `.ci-out/`, что у workflows GitHub; публичное зеркало `gitlab.com/a1exv1/go-platform-ci` и его самопроверка на фикстурах. Решения и проверки на gitlab.com — в ADR 0005.
 
 ### Изменено
@@ -132,7 +134,8 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/a1exv1/go-platform-ci/releases/tag/v0.1.0
