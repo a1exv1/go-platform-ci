@@ -302,3 +302,28 @@ func TestRootGitLabNeeds(t *testing.T) {
 		}
 	}
 }
+
+// TestRootGitLabNeedsOptional: в пайплайне тега компоненты фикстур не подключаются
+// (include:rules), а GitLab проверяет needs и у задачи, которую исключают её rules, —
+// обязательная need на отсутствующую задачу ломает конфигурацию тега («undefined need»).
+func TestRootGitLabNeedsOptional(t *testing.T) {
+	b, err := os.ReadFile("../../.gitlab-ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(b, &root); err != nil {
+		t.Fatal(err)
+	}
+	contract, _ := root["contract"].(map[string]any)
+	needs, _ := contract["needs"].([]any)
+	if len(needs) == 0 {
+		t.Fatal(".gitlab-ci.yml: у задачи contract нет needs")
+	}
+	for _, n := range needs {
+		m, ok := n.(map[string]any)
+		if !ok || m["optional"] != true {
+			t.Errorf(".gitlab-ci.yml: contract: need %v должна быть {job: …, optional: true}", n)
+		}
+	}
+}

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-19
+
+### Исправлено
+
+- Пайплайн тега в зеркале GitLab падал на сборке конфигурации (`contract job: undefined need`): компоненты фикстур в нём не подключаются, а GitLab проверяет `needs` и у задачи, исключённой `rules`. Все `needs` задачи `contract` — `optional: true`, это проверяет тест. Из-за ошибки `v0.4.0` не опубликован в каталоге CI/CD GitLab; компоненты по тегу `@v0.4.0` работают, в каталоге первая версия — `0.4.1`.
+- README: пайплайны зеркала должны быть видны всем — `release-check` читает их статус без токена.
+
 ## [0.4.0] - 2026-12-19
 
 Второй тонкий адаптер — компоненты GitLab CI/CD с теми же входами, задачами и файлами `.ci-out/`, что у workflows GitHub; публичное зеркало `gitlab.com/a1exv1/go-platform-ci` и его самопроверка на фикстурах. Решения и проверки на gitlab.com — в ADR 0005.
@@ -134,7 +141,8 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.1.0...v0.2.0
