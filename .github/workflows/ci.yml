@@ -209,8 +209,9 @@ jobs:
           path: ${{ runner.temp }}/ci-out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: platform-upgrade
-          path: ${{ runner.temp }}/ci-out
+          # По имени и в свой каталог: один артефакт по шаблону распаковывается без подкаталога.
+          name: platform-upgrade
+          path: ${{ runner.temp }}/ci-out/platform-upgrade
       - name: task test-contract
         env:
           DIR: ${{ runner.temp }}/ci-out
