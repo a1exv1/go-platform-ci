@@ -90,6 +90,7 @@ tasks:
     # процесса берутся как обычно; кто задал прокси только через go env -w, задаёт его переменной.
     # -buildvcs=false: штамп VCS (ревизия, время, modified, версия модуля из тега) зависит от состояния
     # копии — неглубокий клон, неотслеживаемый файл и появление тега меняют бинарник.
+    # GOWORK=off: go.work в корне или выше копии (его ждёт .gitignore) иначе поменял бы граф модулей.
     # Версию несёт -X …/internal/cli.version.
     cmds:
       - cmd: |
@@ -97,7 +98,7 @@ tasks:
             echo "dist: VERSION="{{shellQuote .VERSION}}" — нужен тег вида vX.Y.Z" >&2
             exit 1
           fi
-          export GOENV=off CGO_ENABLED=0 GOFLAGS= GOEXPERIMENT= GOFIPS140=off GOAMD64=v1 GOARM64=v8.0
+          export GOENV=off GOWORK=off CGO_ENABLED=0 GOFLAGS= GOEXPERIMENT= GOFIPS140=off GOAMD64=v1 GOARM64=v8.0
           got=$(go env GOVERSION)
           if [ "$got" != "go{{.DIST_GO_VERSION}}" ]; then
             echo "dist: нужен go{{.DIST_GO_VERSION}} (DIST_GO_VERSION), а go env GOVERSION = $got" >&2
@@ -130,6 +131,36 @@ tasks:
       vars: [VERSION]
     cmds:
       - go run ./internal/cmd/distcheck --dir dist --version {{shellQuote .VERSION}}
+
+  dist-dry-run:
+    desc: >-
+      Путь вложений выпуска без выпуска (PR и main): dist VERSION=v0.0.0 с dist-check, затем
+      release-publish --dry-run --assets-dir dist на временном CHANGELOG и пустом репозитории тегов.
+      Без токенов и тегов. Нужен Go ровно DIST_GO_VERSION
+    deps: [ci-install]
+    # Настоящий CHANGELOG и теги ci в PR выпуск v0.0.0 не пропустят, поэтому раздел версии — во временном
+    # файле, а теги читаются из пустого голого репозитория: проверяются флаги, сверка dist/ с checksums.txt
+    # (readAssets) и текст dry-run, а не готовность CHANGELOG (её проверяет release-check при выпуске).
+    cmds:
+      - task: dist
+        vars:
+          VERSION: v0.0.0
+      - |
+          set -eu
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          today=$(date -u +%Y-%m-%d)
+          git init -q --bare "$tmp/tags.git"
+          printf '%s\n' '# Changelog' '' '## [Unreleased]' '' "## [0.0.0] - $today" '' '- Проверка вложений.' '' \
+            '[Unreleased]: https://example.invalid/compare/v0.0.0...HEAD' \
+            '[0.0.0]: https://example.invalid/releases/tag/v0.0.0' > "$tmp/CHANGELOG.md"
+          .bin/platform-ci release-publish --dry-run --version v0.0.0 --today "$today" \
+            --changelog "$tmp/CHANGELOG.md" --repo-url "$tmp/tags.git" --sha 0000000000000000000000000000000000000000 \
+            --summary "$tmp/release.md" --assets-dir dist > "$tmp/out.txt"
+          cat "$tmp/out.txt"
+          for p in linux_amd64 linux_arm64 darwin_arm64 darwin_amd64; do
+            grep -q "platform-ci_$p" "$tmp/out.txt" || { echo "dist-dry-run: нет platform-ci_$p среди вложений" >&2; exit 1; }
+          done
 
   release-assets:
     desc: >-

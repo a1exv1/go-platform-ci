@@ -467,9 +467,10 @@ func setupGoVersion(t *testing.T, name string, w workflow, jn string) string {
 	return ""
 }
 
-// TestReleaseGoVersionPinned — бинарники выпуска собираются (release-ci.yml → dist) и пересобираются
-// для сверки (ci.yml, release-assets) одной точной версией Go, равной DIST_GO_VERSION корневого Taskfile:
-// иначе dist откажет или сверка воспроизводимости упадёт ложно. Все три литерала — golang-version
+// TestReleaseGoVersionPinned — бинарники выпуска собираются (release-ci.yml → dist), пробно собираются
+// до выпуска (ci.yml, dist-dry-run) и пересобираются для сверки (ci.yml, release-assets) одной точной
+// версией Go, равной DIST_GO_VERSION корневого Taskfile: иначе dist откажет или сверка воспроизводимости
+// упадёт ложно. Все три литерала — golang-version
 // Renovate, одна группа «go toolchain» в renovate/default.json.
 func TestReleaseGoVersionPinned(t *testing.T) {
 	var tf struct {
@@ -490,8 +491,10 @@ func TestReleaseGoVersionPinned(t *testing.T) {
 	if got := fmt.Sprint(all["release-ci.yml"].Jobs["release"].With["go-version"]); got != want {
 		t.Errorf("release-ci.yml: release.with.go-version = %q, DIST_GO_VERSION = %q", got, want)
 	}
-	if got := setupGoVersion(t, "ci.yml", all["ci.yml"], "release-assets"); got != want {
-		t.Errorf("ci.yml: release-assets: go-version = %q, DIST_GO_VERSION = %q", got, want)
+	for _, job := range []string{"release-assets", "dist-dry-run"} {
+		if got := setupGoVersion(t, "ci.yml", all["ci.yml"], job); got != want {
+			t.Errorf("ci.yml: %s: go-version = %q, DIST_GO_VERSION = %q", job, got, want)
+		}
 	}
 }
 
