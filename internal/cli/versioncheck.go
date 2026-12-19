@@ -27,12 +27,12 @@ func runVersionCheck(ctx context.Context, args []string, env Env) int {
 		return 2
 	}
 	if len(allowed) == 0 {
-		repo, _, _ := strings.Cut(*wfRef, "/.github/")
-		if ci.ServerURL == "" || repo == *wfRef {
+		repo, ok := defaultCIRepo(*wfRef, ci.ServerURL)
+		if !ok {
 			fmt.Fprintln(env.Stderr, "version-check: не удалось вывести адрес репозитория ci: укажите --allowed-repo")
 			return 2
 		}
-		allowed = append(allowed, strings.TrimRight(ci.ServerURL, "/")+"/"+repo)
+		allowed = append(allowed, repo)
 	}
 	tf, ok := readFile("version-check", *taskfile, env.Stderr)
 	if !ok {
@@ -48,6 +48,24 @@ func runVersionCheck(ctx context.Context, args []string, env Env) int {
 	}
 	fmt.Fprintf(w, "version-check: %s\n", msg)
 	return code
+}
+
+// defaultCIRepo выводит адрес репозитория ci из --workflow-ref. Форма GitHub:
+// <владелец>/<репо>/.github/workflows/<файл>@<ref> (хост — адрес сервера CI). Форма компонента GitLab:
+// <хост>/<путь>/<компонент>@<ref> (хост — первый сегмент, путь — без последнего сегмента).
+func defaultCIRepo(wfRef, serverURL string) (string, bool) {
+	path, _, _ := strings.Cut(wfRef, "@")
+	if repo, _, found := strings.Cut(path, "/.github/"); found {
+		if serverURL == "" || repo == "" {
+			return "", false
+		}
+		return strings.TrimRight(serverURL, "/") + "/" + repo, true
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) < 4 || !strings.Contains(parts[0], ".") {
+		return "", false
+	}
+	return "https://" + strings.Join(parts[:len(parts)-1], "/"), true
 }
 
 func gitLsRemote(ctx context.Context, url string, refs ...string) (string, error) {

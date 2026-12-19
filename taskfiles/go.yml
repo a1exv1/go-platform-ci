@@ -82,7 +82,7 @@ tasks:
     cmds:
       - >-
         .bin/platform-ci version-check --workflow-ref {{shellQuote .WORKFLOW_REF}} --workflow-sha {{shellQuote .WORKFLOW_SHA}}
-        {{if .ALLOWED_REPOS}}--allowed-repo {{shellQuote .ALLOWED_REPOS}}{{end}}
+        --allowed-repo {{shellQuote .ALLOWED_REPOS}}
 
   release-check:
     desc: >-

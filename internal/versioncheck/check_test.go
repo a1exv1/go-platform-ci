@@ -230,23 +230,22 @@ func bothHosts() []string { return []string{repoURL, mirror} }
 func TestCheckComponentRef(t *testing.T) {
 	tests := []struct {
 		name     string
+		taskRef  string // ?ref= в Taskfile потребителя
 		ref, sha string
 		code     int
 		frag     string
 		lsCalls  int
 	}{
-		{"голый тег = ref", glWf + "@v0.4.0", gh040, 0, "версии совпадают", 0},
-		{"голый тег ≠ ref", glWf + "@v0.3.0", gh040, 1, "v0.3.0", 0},
-		{"SHA = SHA ref", glWf + "@" + tagPeeled, tagPeeled, 0, "версии совпадают", 1},
-		{"ветка: SHA расходится", glWf + "@main", mainSHA, 1, "расходятся", 1},
+		{"голый тег = ref", "v0.4.0", glWf + "@v0.4.0", gh040, 0, "версии совпадают", 0},
+		{"голый тег ≠ ref", "v0.4.0", glWf + "@v0.3.0", gh040, 1, "v0.3.0", 0},
+		{"SHA = SHA ref", "v0.1.0", glWf + "@" + tagPeeled, tagPeeled, 0, "версии совпадают", 1},
+		{"ветка: SHA расходится", "v0.1.0", glWf + "@main", mainSHA, 1, "расходятся", 1},
+		{"ветка = ref ветки, SHA совпадает", "main", glWf + "@main", mainSHA, 0, "версии совпадают", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
-			tf := taskTag
-			if strings.HasPrefix(tt.name, "SHA") || strings.HasPrefix(tt.name, "ветка") {
-				tf = strings.ReplaceAll(taskTag, "v0.4.0", "v0.1.0")
-			}
+			tf := strings.ReplaceAll(taskTag, "v0.4.0", tt.taskRef)
 			msg, code := Check(context.Background(), Options{
 				WorkflowRef: tt.ref, WorkflowSHA: tt.sha, AllowedRepos: bothHosts(),
 				CallerRepoURL: "https://gitlab.com/o/lib", Taskfile: []byte(tf), LsRemote: lsRemote(&calls),
@@ -259,17 +258,6 @@ func TestCheckComponentRef(t *testing.T) {
 			}
 		})
 	}
-	t.Run("ветка main = SHA ветки в ref=main", func(t *testing.T) {
-		var calls []string
-		tf := strings.ReplaceAll(taskTag, "v0.4.0", "main")
-		msg, code := Check(context.Background(), Options{
-			WorkflowRef: glWf + "@main", WorkflowSHA: mainSHA, AllowedRepos: bothHosts(),
-			CallerRepoURL: "https://gitlab.com/o/lib", Taskfile: []byte(tf), LsRemote: lsRemote(&calls),
-		})
-		if code != 0 || !strings.Contains(msg, "версии совпадают") {
-			t.Fatalf("код %d, сообщение %q", code, msg)
-		}
-	})
 }
 
 func TestCheckAllowedBothHosts(t *testing.T) {
