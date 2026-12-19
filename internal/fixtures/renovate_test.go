@@ -414,7 +414,9 @@ func TestRenovateExtractGitLab(t *testing.T) {
 		t.Errorf("?ref=%s пресет=%s, ожидалось v0.3.0", ref[0].CurrentValue, preset[0].CurrentValue)
 	}
 
-	// Одна группа: правило группы ci действует на все три зависимости (имя пакета и datasource).
+	// Одна группа. Это модель packageRule (имя пакета и datasource), а не прогон Renovate с группировкой.
+	// Статически проверяем и порядок: правило ci должно быть последним среди правил с groupName, чтобы никакое
+	// следующее правило не переопределило группу для тех же зависимостей.
 	var def struct {
 		PackageRules []struct {
 			MatchPackageNames []string `json:"matchPackageNames"`
@@ -443,8 +445,60 @@ func TestRenovateExtractGitLab(t *testing.T) {
 				groups[r.GroupName] = true
 			}
 		}
+		for i, r := range def.PackageRules {
+			if r.GroupName != "go-platform-ci" || i == len(def.PackageRules)-1 {
+				continue
+			}
+			for _, later := range def.PackageRules[i+1:] {
+				if later.GroupName != "" && later.GroupName != "go-platform-ci" {
+					for _, n := range later.MatchPackageNames {
+						if n == name || strings.HasSuffix(name, "/"+n) {
+							t.Errorf("правило группы %q переопределяет go-platform-ci для %s", later.GroupName, name)
+						}
+					}
+				}
+			}
+		}
 		if len(groups) != 1 {
 			t.Errorf("%s (%s, %s) не входит в группу go-platform-ci", e.file, name, e.Datasource)
+		}
+	}
+}
+
+// assertEachDepOnce: одну зависимость (файл, имя, версия) извлекает ровно один менеджер, а в шаблонах и
+// .gitlab-ci.yml regex-менеджер извлекает не больше зависимостей, чем строк с аннотацией renovate.
+func assertEachDepOnce(t *testing.T, root string, flat []extracted) {
+	t.Helper()
+	type key struct{ file, name, value string }
+	managers := map[key]map[string]bool{}
+	regexN := map[key]int{}
+	for _, e := range flat {
+		k := key{e.file, e.DepName, e.CurrentValue}
+		if managers[k] == nil {
+			managers[k] = map[string]bool{}
+		}
+		managers[k][e.manager] = true
+		if e.manager == "regex" {
+			regexN[k]++
+		}
+	}
+	for k, m := range managers {
+		if len(m) > 1 {
+			t.Errorf("%s: %s %s извлекают несколько менеджеров: %v", k.file, k.name, k.value, m)
+		}
+	}
+	for k, n := range regexN {
+		if !strings.HasPrefix(k.file, "templates/") && k.file != ".gitlab-ci.yml" {
+			continue
+		}
+		lines := 0
+		for _, l := range strings.Split(readFile(t, filepath.Join(root, k.file)), "\n") {
+			if strings.Contains(l, "renovate") && strings.Contains(l, k.value) && strings.Contains(l, k.name) {
+				lines++
+			}
+		}
+		if n > lines {
+			t.Errorf("%s: %s %s извлечён regex-ом %d раз, строк с аннотацией %d", k.file, k.name, k.value, n, lines)
 		}
 	}
 }
@@ -457,45 +511,52 @@ func TestRenovateTaskDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var tmpls []string
 	for _, e := range entries {
+		tmpls = append(tmpls, "templates/"+e.Name())
 		copyFiles(t, filepath.Join(root, "templates"), filepath.Join(repo, "templates"), e.Name())
 	}
-	copyFiles(t, root, repo, ".gitlab-ci.yml")
+	copyFiles(t, root, repo, ".gitlab-ci.yml", "Taskfile.yml")
+	copyFiles(t, filepath.Join(root, "taskfiles"), filepath.Join(repo, "taskfiles"), "go.yml", "service.yml")
+	for _, f := range []string{"go-library.yml", "go-service.yml", "release.yml", "platform-upgrade.yml"} {
+		copyFiles(t, filepath.Join(root, ".github/workflows"), filepath.Join(repo, ".github/workflows"), f)
+	}
 	flat := extractDeps(t, repo)
 
-	tmplText := readFile(t, filepath.Join(root, "templates", "go-service.yml"))
-	version := regexp.MustCompile(`PLATFORM_CI_TASK_VERSION: "([^"]+)"`).FindStringSubmatch(tmplText)
-	sum := regexp.MustCompile(`PLATFORM_CI_TASK_SHA256: "([0-9a-f]{64})"`).FindStringSubmatch(tmplText)
-	if version == nil || sum == nil {
-		t.Fatal("пара PLATFORM_CI_TASK_* в templates/go-service.yml не найдена")
-	}
-	t.Run("пара Task с currentDigest в шаблоне", func(t *testing.T) {
-		n := 0
-		for _, e := range flat {
-			if e.manager == "regex" && strings.HasPrefix(e.file, "templates/") && e.DepName == "go-task/task" {
-				n++
-				if e.CurrentValue != version[1] || e.CurrentDigest != sum[1] || e.Datasource != "github-release-attachments" {
-					t.Errorf("%s: значение=%s digest=%s datasource=%s", e.file, e.CurrentValue, e.CurrentDigest, e.Datasource)
+	t.Run("пара Task: значение и digest каждого шаблона", func(t *testing.T) {
+		for _, f := range tmpls {
+			text := readFile(t, filepath.Join(root, f))
+			version := regexp.MustCompile(`PLATFORM_CI_TASK_VERSION: "([^"]+)"`).FindStringSubmatch(text)
+			sum := regexp.MustCompile(`PLATFORM_CI_TASK_SHA256: "([0-9a-f]{64})"`).FindStringSubmatch(text)
+			if version == nil || sum == nil {
+				continue // не каждый шаблон ставит Task
+			}
+			n := 0
+			for _, e := range flat {
+				if e.manager == "regex" && e.file == f && e.DepName == "go-task/task" {
+					n++
+					if e.CurrentValue != version[1] || e.CurrentDigest != sum[1] || e.Datasource != "github-release-attachments" {
+						t.Errorf("%s: значение=%s digest=%s datasource=%s", f, e.CurrentValue, e.CurrentDigest, e.Datasource)
+					}
 				}
 			}
-		}
-		if n == 0 {
-			t.Error("пара Task не извлечена")
-		}
-	})
-	t.Run("пара Task не дублируется общим regex", func(t *testing.T) {
-		for _, e := range flat {
-			if e.manager == "regex" && e.DepName == "go-task/task" && e.CurrentDigest == "" {
-				t.Errorf("%s: go-task/task без digest", e.file)
+			if n != 1 {
+				t.Errorf("%s: пара Task извлечена %d раз, ожидалось 1", f, n)
 			}
 		}
 	})
-	t.Run("версии Go: элементы массива и значение по умолчанию", func(t *testing.T) {
-		for _, f := range []string{"templates/go-service.yml", "templates/go-library.yml"} {
-			for _, v := range []string{"1.26.12", "1.27.5"} {
-				if countDeps(flat, "regex", f, "golang", v, "golang-version") == 0 {
-					t.Errorf("%s: golang %s не извлечён", f, v)
+	t.Run("версии Go: массив и значение по умолчанию в каждом шаблоне", func(t *testing.T) {
+		for _, f := range tmpls {
+			text := readFile(t, filepath.Join(root, f))
+			for _, m := range regexp.MustCompile(`"([0-9.]+)" # renovate: datasource=golang-version`).FindAllStringSubmatch(text, -1) {
+				if countDeps(flat, "regex", f, "golang", m[1], "golang-version") == 0 {
+					t.Errorf("%s: golang %s не извлечён", f, m[1])
 				}
+			}
+		}
+		for _, f := range []string{"templates/release.yml", "templates/platform-upgrade.yml"} {
+			if countDeps(flat, "regex", f, "golang", "", "golang-version") == 0 {
+				t.Errorf("%s: версия Go по умолчанию не извлечена", f)
 			}
 		}
 	})
@@ -508,9 +569,15 @@ func TestRenovateTaskDigest(t *testing.T) {
 		if countDeps(flat, "regex", ".gitlab-ci.yml", "golang", "1.27.5", "golang-version") == 0 {
 			t.Error("PLATFORM_CI_GO_VERSION не извлечён")
 		}
-		if countDeps(flat, "gitlabci", ".gitlab-ci.yml", "registry.gitlab.com/gitlab-org/cli", "v1.140.0", "") == 0 &&
-			countDeps(flat, "regex", ".gitlab-ci.yml", "registry.gitlab.com/gitlab-org/cli", "v1.140.0", "docker") == 0 {
-			t.Error("образ glab не извлечён")
+		const glab = "registry.gitlab.com/gitlab-org/cli"
+		if n := countDeps(flat, "gitlabci", ".gitlab-ci.yml", glab, "v1.140.0", ""); n != 1 {
+			t.Errorf("образ glab: gitlabci извлёк %d раз, ожидалось 1", n)
 		}
+		if n := countDeps(flat, "regex", ".gitlab-ci.yml", glab, "", ""); n != 0 {
+			t.Errorf("образ glab: regex извлёк %d раз, ожидалось 0", n)
+		}
+	})
+	t.Run("каждая зависимость извлечена одним менеджером", func(t *testing.T) {
+		assertEachDepOnce(t, root, flat)
 	})
 }

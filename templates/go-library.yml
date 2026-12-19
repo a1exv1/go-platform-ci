@@ -50,7 +50,7 @@ spec:
     # Кеш модулей — в кеше GitLab: файлы должны быть удаляемыми (go clean, очистка рабочего каталога).
     GOFLAGS: -modcacherw
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
-    PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate: datasource=github-release-attachments depName=go-task/task
+    PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
   cache:
     key:

@@ -111,7 +111,7 @@ release-notes:
     paths: [release-notes.md]
 
 catalog-release:
-  image: registry.gitlab.com/gitlab-org/cli:v1.140.0 # renovate: datasource=docker depName=registry.gitlab.com/gitlab-org/cli
+  image: registry.gitlab.com/gitlab-org/cli:v1.140.0
   stage: deploy
   needs: [release-notes]
   rules:
