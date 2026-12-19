@@ -110,6 +110,12 @@ var adapterExceptions = []exception{
 		Reason: "служебный вход, только выпуск самого ci (второй репозиторий CI)",
 	},
 	{
+		Pair: "release", Kind: "input", Name: "assets-task", Side: github,
+		Reason: "вложения выпуска (бинарники) публикуются только на GitHub Releases: forge GitLab с вложениями " +
+			"возвращает ошибку, бинарники platform-ci берутся только с GitHub. Снять, когда появится первый " +
+			"проект на GitLab с бинарниками: пакетный реестр, релиз со ссылками и вход assets-task в templates/release.yml",
+	},
+	{
 		Pair: "platform-upgrade", Kind: "input", Name: "task-version", Side: github,
 		Reason: "на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива",
 	},

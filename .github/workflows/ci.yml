@@ -113,8 +113,6 @@ jobs:
           # Поиск обновлений пары github-release-attachments: Renovate требует токен GitHub.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Корневой модуль (CLI platform-ci) — как любая библиотека платформы. Его интеграционные тесты
-  # (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/.
       - name: Кеш Go — запись
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -123,6 +121,9 @@ jobs:
             ~/.cache/go-build
             ~/go/pkg/mod
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  # Корневой модуль (CLI platform-ci) — как любая библиотека платформы. Его интеграционные тесты
+  # (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/.
   root:
     name: root
     uses: ./.github/workflows/go-library.yml
@@ -261,13 +262,39 @@ jobs:
           SEEN: ${{ steps.seen.outputs.seen }}
         run: test "$SEEN" = true
 
+  # Выпуск ci на теге vX.Y.Z (ci.yml запускает release-ci.yml через dispatch-workflow): вложения
+  # platform-ci скачиваются без токена и проходят проверки dist-check, а dist, собранный заново из
+  # исходника тега тем же Go (GO_VERSION = DIST_GO_VERSION, проверяет internal/workflows), совпадает
+  # с ними побайтно.
+  release-assets:
+    name: release-assets
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: "3.55.0" # renovate: datasource=github-releases depName=go-task/task
+      - name: task release-assets
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: task release-assets VERSION="$VERSION"
+
   # Единственная обязательная проверка для защиты ветки: падает, если упала или отменена
   # любая задача выше. skipped допустим: при эмуляции расписания большинство задач пропускается.
   # Новую задачу нужно добавить в needs (проверяет internal/workflows).
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-service, fixture-upgrade, fixture-outputs, contract, hashfiles]
+    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-service, fixture-upgrade, fixture-outputs, contract, hashfiles, release-assets]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

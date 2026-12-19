@@ -1,4 +1,4 @@
-//go:build integration || renovate
+//go:build integration || renovate || release
 
 package fixtures
 

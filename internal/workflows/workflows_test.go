@@ -32,6 +32,7 @@ type workflow struct {
 			Inputs map[string]any `yaml:"inputs"`
 		} `yaml:"workflow_call"`
 	} `yaml:"on"`
+	Env  map[string]any `yaml:"env"`
 	Jobs map[string]job `yaml:"jobs"`
 }
 
@@ -40,6 +41,7 @@ type job struct {
 	If          string         `yaml:"if"`
 	With        map[string]any `yaml:"with"`
 	Needs       any            `yaml:"needs"`
+	Permissions any            `yaml:"permissions"`
 	Concurrency any            `yaml:"concurrency"`
 	Steps       []step         `yaml:"steps"`
 }
@@ -51,6 +53,7 @@ type step struct {
 	Uses string         `yaml:"uses"`
 	Run  string         `yaml:"run"`
 	With map[string]any `yaml:"with"`
+	Env  map[string]any `yaml:"env"`
 }
 
 func load(t *testing.T) map[string]workflow {
@@ -348,5 +351,172 @@ func TestMirrorConcurrencyGroupsDiffer(t *testing.T) {
 	}
 	if tag != "" && tag == m.Concurrency.Group {
 		t.Errorf("группа %q общая у mirror.yml и release-ci.yml", tag)
+	}
+}
+
+// toolBuildRe — сборка или запуск Go-пакета (go install/go run): инструменты ставит platform-ci tool
+// по манифесту, а сам platform-ci — ci-install из выпуска.
+var toolBuildRe = regexp.MustCompile(`(^|[^\w-])go\s+(install|run)([^\w-]|$)`)
+
+// curlRe и taskArchiveRe — curl допускается только для архива Task: без Task нет и platform-ci.
+var (
+	curlRe        = regexp.MustCompile(`(^|[^\w-])curl([^\w-]|$)`)
+	taskArchiveRe = regexp.MustCompile(`https://github\.com/go-task/task/releases/download/`)
+)
+
+// commentRe — комментарий YAML до конца строки (перед # пробел или начало строки).
+var commentRe = regexp.MustCompile(`(^|\s)#.*$`)
+
+// toolBuildErrors — строки файла (без комментариев), которые собирают инструмент из исходников
+// или скачивают curl что-то, кроме архива Task.
+func toolBuildErrors(name, src string) []string {
+	var errs []string
+	for i, line := range strings.Split(src, "\n") {
+		code := strings.TrimSpace(commentRe.ReplaceAllString(line, ""))
+		if toolBuildRe.MatchString(code) {
+			errs = append(errs, fmt.Sprintf("%s:%d: go install/go run — инструменты ставит platform-ci tool, platform-ci — ci-install:\n%s", name, i+1, code))
+		}
+		if curlRe.MatchString(code) && !taskArchiveRe.MatchString(code) {
+			errs = append(errs, fmt.Sprintf("%s:%d: curl разрешён только для архива Task:\n%s", name, i+1, code))
+		}
+	}
+	return errs
+}
+
+// TestThinNoToolBuilds — в .github/workflows/ и templates/ нет go install/go run пакетов и нет curl,
+// кроме архива Task: инструменты и platform-ci скачиваются по манифесту и из выпуска (Taskfile, CLI).
+func TestThinNoToolBuilds(t *testing.T) {
+	var files []string
+	for _, d := range []string{dir, templatesDir} {
+		m, err := filepath.Glob(filepath.Join(d, "*.yml"))
+		if err != nil || len(m) == 0 {
+			t.Fatalf("нет файлов в %s: %v", d, err)
+		}
+		files = append(files, m...)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range toolBuildErrors(filepath.Base(f), string(b)) {
+			t.Error(e)
+		}
+	}
+}
+
+func TestThinNoToolBuildsFixtures(t *testing.T) {
+	const src = `# go install в комментарии — можно
+- run: task lint
+- curl -fsSLo /tmp/task.tar.gz "https://github.com/go-task/task/releases/download/v3.55.0/task_linux_amd64.tar.gz"
+- run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+- run: go run github.com/a/b@v1 x
+- curl -fsSL https://example.com/tool.tar.gz
+- run: task go-install-x # имя задачи — не go install
+`
+	got := strings.Join(toolBuildErrors("f.yml", src), "\n")
+	for _, want := range []string{"f.yml:4: go install", "f.yml:5: go install/go run", "f.yml:6: curl"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("нет %q в:\n%s", want, got)
+		}
+	}
+	for _, line := range []string{"f.yml:1:", "f.yml:2:", "f.yml:3:", "f.yml:7:"} {
+		if strings.Contains(got, line) {
+			t.Errorf("ложное срабатывание %s:\n%s", line, got)
+		}
+	}
+}
+
+// setupGoVersion — go-version шага actions/setup-go задачи job; ${{ env.X }} раскрывается из env workflow.
+func setupGoVersion(t *testing.T, name string, w workflow, jn string) string {
+	t.Helper()
+	j, ok := w.Jobs[jn]
+	if !ok {
+		t.Fatalf("%s: нет задачи %s", name, jn)
+	}
+	for _, s := range j.Steps {
+		if !strings.HasPrefix(s.Uses, "actions/setup-go@") {
+			continue
+		}
+		v := fmt.Sprint(s.With["go-version"])
+		if m := regexp.MustCompile(`^\$\{\{\s*env\.(\w+)\s*\}\}$`).FindStringSubmatch(v); m != nil {
+			v = fmt.Sprint(w.Env[m[1]])
+		}
+		return v
+	}
+	t.Fatalf("%s: в задаче %s нет actions/setup-go", name, jn)
+	return ""
+}
+
+// TestReleaseGoVersionPinned — бинарники выпуска собираются (release-ci.yml → dist) и пересобираются
+// для сверки (ci.yml, release-assets) одной точной версией Go, равной DIST_GO_VERSION корневого Taskfile:
+// иначе dist откажет или сверка воспроизводимости упадёт ложно. Все три литерала — golang-version
+// Renovate, одна группа «go toolchain» в renovate/default.json.
+func TestReleaseGoVersionPinned(t *testing.T) {
+	var tf struct {
+		Vars map[string]any `yaml:"vars"`
+	}
+	b, err := os.ReadFile("../../Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(b, &tf); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprint(tf.Vars["DIST_GO_VERSION"])
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(want) {
+		t.Fatalf("Taskfile.yml: DIST_GO_VERSION = %q, нужна точная версия X.Y.Z", want)
+	}
+	all := load(t)
+	if got := fmt.Sprint(all["release-ci.yml"].Jobs["release"].With["go-version"]); got != want {
+		t.Errorf("release-ci.yml: release.with.go-version = %q, DIST_GO_VERSION = %q", got, want)
+	}
+	if got := setupGoVersion(t, "ci.yml", all["ci.yml"], "release-assets"); got != want {
+		t.Errorf("ci.yml: release-assets: go-version = %q, DIST_GO_VERSION = %q", got, want)
+	}
+}
+
+// TestReleaseAssetsWiring — шаг assets-task в release.yml работает без токена, а release-publish
+// получает каталог вложений; release-ci.yml собирает вложения задачей dist; release-assets в ci.yml —
+// только на теге и с правом только на чтение.
+func TestReleaseAssetsWiring(t *testing.T) {
+	all := load(t)
+	pub := all["release.yml"].Jobs["publish"]
+	assets, publish := -1, -1
+	for i, s := range pub.Steps {
+		switch {
+		case strings.Contains(s.Run, `"$ASSETS_TASK"`):
+			assets = i
+			if !strings.Contains(s.If, "inputs.assets-task != ''") {
+				t.Errorf("release.yml: шаг assets-task без условия на вход: if: %q", s.If)
+			}
+			for k, v := range s.Env {
+				val := fmt.Sprint(v)
+				if strings.Contains(k, "TOKEN") || strings.Contains(val, "token") || strings.Contains(val, "secrets.") {
+					t.Errorf("release.yml: у шага assets-task в env токен %s: %s", k, val)
+				}
+			}
+		case strings.Contains(s.Run, "release-publish"):
+			publish = i
+			if !strings.Contains(s.Run, `ASSETS_DIR="$ASSETS_DIR"`) || !strings.Contains(fmt.Sprint(s.Env["ASSETS_DIR"]), "'dist'") {
+				t.Errorf("release.yml: release-publish не получает ASSETS_DIR=dist: env %v, run %q", s.Env, s.Run)
+			}
+		}
+	}
+	if assets < 0 || publish < 0 || assets > publish {
+		t.Errorf("release.yml: шаг assets-task (%d) должен идти до release-publish (%d)", assets, publish)
+	}
+	if got := fmt.Sprint(all["release-ci.yml"].Jobs["release"].With["assets-task"]); got != "dist" {
+		t.Errorf("release-ci.yml: assets-task = %q, want dist", got)
+	}
+	ra, ok := all["ci.yml"].Jobs["release-assets"]
+	if !ok {
+		t.Fatal("ci.yml: нет задачи release-assets")
+	}
+	if !strings.Contains(ra.If, "startsWith(github.ref, 'refs/tags/v')") {
+		t.Errorf("ci.yml: release-assets не ограничена тегом: if: %q", ra.If)
+	}
+	if p, _ := yaml.Marshal(ra.Permissions); strings.TrimSpace(string(p)) != "contents: read" {
+		t.Errorf("ci.yml: release-assets: permissions %s, want только contents: read", p)
 	}
 }

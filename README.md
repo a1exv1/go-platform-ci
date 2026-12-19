@@ -396,6 +396,7 @@ include:
 | `release` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
 | `release` | `second-ci-url` | github | служебный вход, только выпуск самого ci (второй репозиторий CI) |
 | `release` | `skip-second-ci` | github | служебный вход, только выпуск самого ci (второй репозиторий CI) |
+| `release` | `assets-task` | github | вложения выпуска (бинарники) публикуются только на GitHub Releases: forge GitLab с вложениями возвращает ошибку, бинарники platform-ci берутся только с GitHub. Снять, когда появится первый проект на GitLab с бинарниками: пакетный реестр, релиз со ссылками и вход assets-task в templates/release.yml |
 | `platform-upgrade` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
 | `platform-upgrade` | `stage` | gitlab | стадии — понятие GitLab; в GitHub порядок задан needs |
 

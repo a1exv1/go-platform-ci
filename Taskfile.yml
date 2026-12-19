@@ -131,6 +131,16 @@ tasks:
     cmds:
       - go run ./internal/cmd/distcheck --dir dist --version {{shellQuote .VERSION}}
 
+  release-assets:
+    desc: >-
+      Проверить опубликованный выпуск VERSION (тег vX.Y.Z): вложения platform-ci скачиваются и проходят
+      проверки dist-check, а dist, собранный заново из исходника тега, совпадает с ними побайтно.
+      Нужны сеть и Go ровно DIST_GO_VERSION тега
+    requires:
+      vars: [VERSION]
+    cmds:
+      - go test -tags release -count=1 -run TestReleaseAssets ./internal/fixtures/ -args -version={{shellQuote .VERSION}}
+
   check:
     desc: Всё сразу — линтеры, юнит- и интеграционные тесты, тесты Renovate, проверки workflows
     cmds:
