@@ -74,9 +74,16 @@ func makeTarGz(t *testing.T, entries ...tarEntry) []byte {
 
 func makeZip(t *testing.T, name, body string) []byte {
 	t.Helper()
+	return makeZipMode(t, name, body, 0o755)
+}
+
+func makeZipMode(t *testing.T, name, body string, mode os.FileMode) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	w, err := zw.Create(name)
+	h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+	h.SetMode(mode)
+	w, err := zw.CreateHeader(h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +150,13 @@ func (f *fakeRelease) put(repo, name string, body []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.files[f.path(repo, name)] = body
+}
+
+// fail задаёт коды ответа на первые запросы файла name.
+func (f *fakeRelease) fail(name string, codes ...int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status[f.path("o/gotestsum", name)] = codes
 }
 
 func (f *fakeRelease) count(repo, name string) int {
@@ -387,7 +401,7 @@ func TestNotFoundNoRetry(t *testing.T) {
 func TestServerErrorRetried(t *testing.T) {
 	f := newFakeRelease(t)
 	tool := okTool(t, f)
-	f.status[f.path("o/gotestsum", testAsset)] = []int{500, 502}
+	f.fail(testAsset, 500, 502)
 	if _, err := f.installer(t.TempDir()).Install(context.Background(), tool); err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +413,7 @@ func TestServerErrorRetried(t *testing.T) {
 func TestServerErrorGivesUp(t *testing.T) {
 	f := newFakeRelease(t)
 	tool := okTool(t, f)
-	f.status[f.path("o/gotestsum", testAsset)] = []int{500, 500, 500, 500}
+	f.fail(testAsset, 500, 500, 500, 500)
 	_, err := f.installer(t.TempDir()).Install(context.Background(), tool)
 	if err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("ожидалась ошибка 500, получено %v", err)
@@ -442,20 +456,93 @@ func TestUnsafeArchive(t *testing.T) {
 }
 
 func TestUnsafeZip(t *testing.T) {
-	f := newFakeRelease(t)
-	body := makeZip(t, "../gotestsum", testPayload)
-	asset := "gotestsum_1.13.0_linux_amd64.zip"
-	tool := f.release(asset, body, sumsFor(asset, body))
-	dir := t.TempDir()
-	if _, err := f.installer(dir).Install(context.Background(), tool); err == nil {
-		t.Fatal("ожидалась ошибка")
+	old := maxFileSize
+	t.Cleanup(func() { maxFileSize = old })
+	big := strings.Repeat("x", 64<<10)
+	cases := map[string]struct {
+		body []byte
+		want string
+	}{
+		"dotdot":  {makeZip(t, "../gotestsum", testPayload), "небезопасный путь"},
+		"symlink": {makeZipMode(t, "gotestsum", "/bin/sh", os.ModeSymlink|0o777), "не обычный файл"},
+		"toobig":  {makeZip(t, "gotestsum", big), "больше"},
 	}
-	assertNoToolDir(t, dir)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			maxFileSize = old
+			if name == "toobig" {
+				maxFileSize = int64(len(c.body)) + 1 // само вложение проходит, элемент — нет
+			}
+			f := newFakeRelease(t)
+			asset := "gotestsum_1.13.0_linux_amd64.zip"
+			tool := f.release(asset, c.body, sumsFor(asset, c.body))
+			dir := t.TempDir()
+			_, err := f.installer(dir).Install(context.Background(), tool)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("ожидалась ошибка «%s», получено %v", c.want, err)
+			}
+			assertNoToolDir(t, dir)
+		})
+	}
+}
+
+func TestUnsafeToolPathParts(t *testing.T) {
+	f := newFakeRelease(t)
+	base := okTool(t, f)
+	for _, mod := range []func(*Tool){
+		func(tl *Tool) { tl.Name = "../x" },
+		func(tl *Tool) { tl.Name = "" },
+		func(tl *Tool) { tl.Version = "../v1.13.0" },
+		func(tl *Tool) { tl.Version = "v1/../../x" },
+	} {
+		tool := base
+		mod(&tool)
+		dir := t.TempDir()
+		if _, err := f.installer(dir).Install(context.Background(), tool); err == nil {
+			t.Fatalf("%s %s: ожидалась ошибка", tool.Name, tool.Version)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Fatalf("%s %s: в каталоге появились файлы: %v", tool.Name, tool.Version, entries)
+		}
+	}
+	if f.requests() != 0 {
+		t.Fatalf("запросов %d, ожидалось 0", f.requests())
+	}
+}
+
+func TestStaleTmpRemoved(t *testing.T) {
+	f := newFakeRelease(t)
+	tool := okTool(t, f)
+	dir := t.TempDir()
+	oldTmp := filepath.Join(dir, ".tmp-123")
+	oldOld := filepath.Join(dir, ".tmp-old-456")
+	fresh := filepath.Join(dir, ".tmp-789")
+	for _, d := range []string{oldTmp, oldOld, fresh} {
+		if err := os.MkdirAll(filepath.Join(d, "x"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	for _, d := range []string{oldTmp, oldOld} {
+		if err := os.Chtimes(d, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.installer(dir).Install(context.Background(), tool); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{oldTmp, oldOld} {
+		if _, err := os.Stat(d); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s не удалён: %v", d, err)
+		}
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("свежий %s удалён: %v", fresh, err)
+	}
 }
 
 func TestSizeLimit(t *testing.T) {
 	old := maxFileSize
-	maxFileSize = 16
 	t.Cleanup(func() { maxFileSize = old })
 
 	// Член архива больше лимита (сам архив сжат и меньше).
@@ -551,6 +638,71 @@ func TestConcurrentInstall(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".tmp-") {
 			t.Fatalf("остался временный каталог %s", e.Name())
 		}
+	}
+}
+
+// TestConcurrentReinstall — перевыпуск той же версии и параллельная установка:
+// после первого успешного Install путь к бинарнику больше не пропадает.
+func TestConcurrentReinstall(t *testing.T) {
+	f := newFakeRelease(t)
+	dir := t.TempDir()
+	if _, err := f.installer(dir).Install(context.Background(), okTool(t, f)); err != nil {
+		t.Fatal(err)
+	}
+	newPayload := "#!/bin/sh\necho v2\n"
+	body := makeTarGz(t, tarEntry{name: "gotestsum", body: newPayload})
+	tool := f.release(testAsset, body, sumsFor(testAsset, body))
+	bin := filepath.Join(dir, "gotestsum", "v1.13.0", "gotestsum")
+
+	const n = 8
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	var done sync.WaitGroup
+	var firstOK sync.Once
+	okCh := make(chan struct{})
+	stop := make(chan struct{})
+	var missing int
+	done.Add(1)
+	go func() { // наблюдатель: после первого успеха путь существует всегда
+		defer done.Done()
+		<-okCh
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := os.Lstat(bin); err != nil {
+				missing++
+			}
+		}
+	}()
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, errs[i] = f.installer(dir).Install(context.Background(), tool); errs[i] == nil {
+				firstOK.Do(func() { close(okCh) })
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	firstOK.Do(func() { close(okCh) })
+	close(stop)
+	done.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("горутина %d: %v", i, err)
+		}
+	}
+	if missing != 0 {
+		t.Fatalf("бинарник пропадал %d раз после успешной установки", missing)
+	}
+	if b, _ := os.ReadFile(bin); string(b) != newPayload {
+		t.Fatalf("не переустановлен: %q", b)
 	}
 }
 

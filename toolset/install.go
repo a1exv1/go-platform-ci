@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -34,6 +35,9 @@ var (
 	maxChecksumsSize int64 = 1 << 20
 	// retryDelay — пауза перед второй попыткой; перед третьей — вдвое больше.
 	retryDelay = 2 * time.Second
+	// staleTmpAge — возраст, после которого .tmp-* в каталоге инструментов
+	// считается мусором упавшей установки.
+	staleTmpAge = time.Hour
 )
 
 // verifiedFile — файл в каталоге версии с хешами, по которым бинарник проверен.
@@ -99,6 +103,9 @@ func (i *Installer) Command(ctx context.Context, t Tool, versionOverride string)
 // уже на месте и .verified совпадает с манифестом, сеть не используется.
 // Для инструмента без бинарника под платформу возвращает ErrFromSource.
 func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
+	if err := t.checkPathParts(); err != nil {
+		return "", err
+	}
 	goos, goarch := i.platform()
 	r, err := t.Resolve(goos, goarch)
 	if err != nil {
@@ -110,6 +117,7 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 	if i.Dir == "" {
 		return "", errors.New("не задан каталог инструментов")
 	}
+	i.removeStaleTmp()
 	target := filepath.Join(i.Dir, t.Name, t.Version)
 	bin := filepath.Join(target, t.Name)
 	if verified(target, t, r) {
@@ -173,7 +181,11 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 		return "", fmt.Errorf("запись %s: %w", verifiedFile, err)
 	}
 
-	// 4. Атомарная замена.
+	// 4. Атомарная замена. Права 0755: .bin/tools могут делить разные uid
+	// (контейнер, общий кеш раннера), а MkdirTemp создаёт 0700.
+	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // каталог с исполняемым бинарником
+		return "", fmt.Errorf("права каталога: %w", err)
+	}
 	if err := i.place(tmp, target, t, r); err != nil {
 		return "", err
 	}
@@ -181,32 +193,75 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 	return bin, nil
 }
 
-// place переименовывает готовый tmp в target. Если target уже есть и проверен
-// (его поставила параллельная задача), используется он. Устаревший target
-// (другой хеш при той же версии) убирается в сторону и заменяется.
+// place переименовывает готовый tmp в target под блокировкой <dir>/<имя>/.lock.
+// Если target уже проверен (его поставила параллельная задача), используется он.
+// Устаревший target (другой хеш при той же версии) убирается в сторону и
+// заменяется. Блокировка нужна для этого случая: без неё задача могла бы
+// убрать свежий каталог соседа, путь к которому тот уже вернул.
+// Блокировка держится миллисекунды: скачивание идёт до неё.
 func (i *Installer) place(tmp, target string, t Tool, r Resolved) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 		return fmt.Errorf("каталог инструмента: %w", err)
 	}
-	var err error
-	for range maxAttempts {
-		if err = os.Rename(tmp, target); err == nil {
-			return nil
-		}
-		if verified(target, t, r) {
-			return nil
-		}
-		if _, serr := os.Lstat(target); serr != nil {
-			continue // цель исчезла между попытками — пробуем снова
-		}
-		old, merr := os.MkdirTemp(i.Dir, ".tmp-old-")
-		if merr != nil {
-			return fmt.Errorf("временный каталог: %w", merr)
-		}
-		_ = os.Rename(target, filepath.Join(old, "stale"))
-		_ = os.RemoveAll(old)
+	unlock, err := lock(filepath.Join(filepath.Dir(target), ".lock"))
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("установка %s %s в %s: %w", t.Name, t.Version, target, err)
+	defer unlock()
+	if verified(target, t, r) {
+		return nil
+	}
+	if _, err := os.Lstat(target); err == nil {
+		old, err := os.MkdirTemp(i.Dir, ".tmp-old-")
+		if err != nil {
+			return fmt.Errorf("временный каталог: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(old) }()
+		if err := os.Rename(target, filepath.Join(old, "stale")); err != nil {
+			return fmt.Errorf("замена устаревшего %s: %w", target, err)
+		}
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		return fmt.Errorf("установка %s %s в %s: %w", t.Name, t.Version, target, err)
+	}
+	return nil
+}
+
+// lock берёт исключительную блокировку flock на файл path (все поддерживаемые
+// платформы — Unix). Блокировка снимается и при завершении процесса.
+func lock(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644) //nolint:gosec // файл блокировки рядом с каталогами версий
+	if err != nil {
+		return nil, fmt.Errorf("блокировка: %w", err)
+	}
+	fd := int(f.Fd()) //nolint:gosec // дескриптор файла помещается в int
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("блокировка %s: %w", path, err)
+	}
+	return func() {
+		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
+// removeStaleTmp удаляет .tmp-* старше staleTmpAge — остатки установок,
+// прерванных kill -9. Ошибки не важны: это уборка, не часть установки.
+func (i *Installer) removeStaleTmp() {
+	entries, err := os.ReadDir(i.Dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".tmp-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || time.Since(info.ModTime()) < staleTmpAge {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(i.Dir, e.Name()))
+	}
 }
 
 func verifiedContent(t Tool, r Resolved, assetSHA string) string {

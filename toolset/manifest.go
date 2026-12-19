@@ -211,12 +211,21 @@ func checkPairs(data []byte) error {
 	return nil
 }
 
-func (t Tool) validate() error {
+// checkPathParts проверяет name и version: они становятся компонентами пути
+// <dir>/<имя>/<версия>/.
+func (t Tool) checkPathParts() error {
 	if !nameRe.MatchString(t.Name) {
 		return fmt.Errorf("имя %q: допустимы [a-z0-9-]+", t.Name)
 	}
 	if !versionRe.MatchString(t.Version) || strings.Contains(t.Version, "..") {
 		return fmt.Errorf("%s: version %q не годится как имя каталога (без '/', '..', пустого значения)", t.Name, t.Version)
+	}
+	return nil
+}
+
+func (t Tool) validate() error {
+	if err := t.checkPathParts(); err != nil {
+		return err
 	}
 	if t.GoPackage == "" {
 		return fmt.Errorf("%s: не задан go_package", t.Name)
