@@ -43,13 +43,18 @@ spec:
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
     PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
-  # Кеш только читается; пишет его одна задача — lint в go-library (policy: pull-push): так
-  # задачи пайплайна не перезаписывают кеш друг за другом, а в нём есть и кеш golangci-lint.
+    # Политика кеша по умолчанию — только чтение; pull-push — правилом задачи на ветке по умолчанию.
+    PLATFORM_CI_CACHE_POLICY: pull
+  # Кеш на задачу: ключ — имя задачи (в матрице — с версией Go, CI_JOB_NAME_SLUG) и хеш go.sum;
+  # общего кеша и запасного ключа между задачами нет. Пишет кеш (pull-push) только пайплайн ветки
+  # по умолчанию — правило задачи задаёт PLATFORM_CI_CACHE_POLICY; в MR, ветках и тегах — только
+  # чтение (pull). Задачи публикации и выпуска кеш не используют (cache: []).
   cache:
     key:
+      prefix: $CI_JOB_NAME_SLUG
       files: ["**/go.sum"]
     paths: [.go/]
-    policy: pull
+    policy: $PLATFORM_CI_CACHE_POLICY
   before_script:
     - uname -m
     - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
@@ -74,6 +79,10 @@ upgrade:
     PLATFORM_CI_TRUSTED_HOSTS: $[[ inputs.trusted-hosts ]]
     PLATFORM_CI_TEMPLATE_URL: $[[ inputs.template-url ]]
   rules:
+    # Ветка по умолчанию пишет кеш задачи (.platform-ci-go).
+    - if: $CI_PIPELINE_SOURCE =~ /^(schedule|web|api)$/ && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        PLATFORM_CI_CACHE_POLICY: pull-push
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
     - if: $CI_PIPELINE_SOURCE == "api"

@@ -89,7 +89,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: renovate-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            renovate-${{ runner.os }}-${{ env.GO_VERSION }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -101,6 +112,14 @@ jobs:
 
   # Корневой модуль (CLI platform-ci) — как любая библиотека платформы. Его интеграционные тесты
   # (internal/fixtures, тег integration) гоняют taskfiles на фикстурах tests/.
+      - name: Кеш Go — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
   root:
     name: root
     uses: ./.github/workflows/go-library.yml

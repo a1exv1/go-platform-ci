@@ -82,7 +82,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.setup.outputs.go-version }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ inputs.artifact-prefix }}version-check-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ inputs.artifact-prefix }}version-check-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
@@ -93,6 +104,14 @@ jobs:
           WORKFLOW_REF: ${{ job.workflow_ref }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: task --trusted-hosts "$TRUSTED_HOSTS" version-check WORKFLOW_REF="$WORKFLOW_REF" WORKFLOW_SHA="$WORKFLOW_SHA"
+      - name: Кеш Go — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,18 +143,33 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.setup.outputs.go-version }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ inputs.artifact-prefix }}lint-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ inputs.artifact-prefix }}lint-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
       - name: Установить golangci-lint
         run: task --trusted-hosts "$TRUSTED_HOSTS" lint-install
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Кеш golangci-lint — по тому же правилу, что кеш Go: ключ этой задачи, запись только на ветке
+      # по умолчанию.
+      - name: Кеш golangci-lint — чтение
+        id: lint-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/golangci-lint
-          key: golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-${{ hashFiles('**/go.sum') }}
+          key: ${{ inputs.artifact-prefix }}lint-golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-${{ hashFiles('**/go.sum') }}
           restore-keys: |
-            golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-
+            ${{ inputs.artifact-prefix }}lint-golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-
       # Отчёты: .ci-out/lint.sarif и lint.codeclimate.json, пути от корня репозитория.
       - name: task lint
         env:
@@ -150,6 +184,20 @@ jobs:
         with:
           sarif_file: ${{ inputs.working-directory }}/.ci-out/lint.sarif
           category: ${{ inputs.working-directory == '.' && 'golangci-lint' || format('golangci-lint/{0}', inputs.working-directory) }}
+      - name: Кеш Go — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+      - name: Кеш golangci-lint — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.lint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/golangci-lint
+          key: ${{ steps.lint-cache.outputs.cache-primary-key }}
       - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -180,12 +228,31 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.setup.outputs.go-version }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ inputs.artifact-prefix }}tidy-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ inputs.artifact-prefix }}tidy-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
       - name: task tidy-check
         run: task --trusted-hosts "$TRUSTED_HOSTS" tidy-check
+      - name: Кеш Go — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -216,12 +283,31 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.setup.outputs.go-version }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ inputs.artifact-prefix }}generate-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ inputs.artifact-prefix }}generate-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
       - name: task generate-check
         run: task --trusted-hosts "$TRUSTED_HOSTS" generate-check
+      - name: Кеш Go — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -256,7 +342,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ inputs.artifact-prefix }}test-${{ runner.os }}-${{ matrix.go }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ inputs.artifact-prefix }}test-${{ runner.os }}-${{ matrix.go }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
@@ -267,6 +364,14 @@ jobs:
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/test.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/test.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Кеш Go — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -307,12 +412,32 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.setup.outputs.go-version }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        if: steps.has.outputs.PLATFORM_CI_HAS_INTEGRATION == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ inputs.artifact-prefix }}integration-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ inputs.artifact-prefix }}integration-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-
       - name: task test-integration
         run: task --trusted-hosts "$TRUSTED_HOSTS" test-integration
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/test-integration.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/test-integration.md >>"$GITHUB_STEP_SUMMARY"
+      - name: Кеш Go — запись
+        if: steps.has.outputs.PLATFORM_CI_HAS_INTEGRATION == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -342,12 +467,31 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ needs.setup.outputs.go-version }}
-          cache-dependency-path: "**/go.sum"
+          cache: false
+      # Кеш Go этой задачи: чтение всегда, запись — только на ветке по умолчанию (шаг в конце).
+      - name: Кеш Go — чтение
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ inputs.artifact-prefix }}vuln-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ inputs.artifact-prefix }}vuln-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
       - name: task vuln
         run: task --trusted-hosts "$TRUSTED_HOSTS" vuln
+      - name: Кеш Go — запись
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - name: Отчёты артефактом
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
