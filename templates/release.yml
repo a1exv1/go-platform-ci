@@ -9,12 +9,12 @@
 # Задача release — ручная (when: manual) в пайплайне ветки по умолчанию (не MR, не расписание);
 # версия — переменная VERSION, вводится при запуске задачи. Шлюз проверок — стадия .post без needs:
 # при упавшей или отменённой проверке задача пропускается и не запускается (упавшая проверка с
-# allow_failure: true выпуск не блокирует). Кнопка на устаревшем пайплайне main: release-check
-# отказывает — ветка ушла вперёд. Тег создаётся токеном задачи (CI_JOB_TOKEN) и сам запускает
-# пайплайн тега. Защита — защищённая main и теги v* (Maintainers).
+# allow_failure: true выпуск не блокирует). Кнопка на устаревшем пайплайне ветки по умолчанию:
+# release-check отказывает — ветка ушла вперёд. Тег создаётся токеном задачи (CI_JOB_TOKEN) и сам
+# запускает пайплайн тега. Защита — защищённая main и теги v* (Maintainers).
 #
-# Порядок выпуска: раздел «## [X.Y.Z] - <дата UTC>» и ссылки внизу CHANGELOG.md попадают в main
-# через MR, пайплайн main зелёный, затем запуск задачи release с VERSION=vX.Y.Z.
+# Порядок выпуска: раздел «## [X.Y.Z] - <дата UTC>» и ссылки внизу CHANGELOG.md попадают в ветку
+# по умолчанию через MR, её пайплайн зелёный, затем запуск задачи release с VERSION=vX.Y.Z.
 spec:
   inputs:
     proxy-check:
@@ -37,6 +37,8 @@ spec:
     GOTOOLCHAIN: local
     GOMODCACHE: $CI_PROJECT_DIR/.go/mod
     GOCACHE: $CI_PROJECT_DIR/.go/cache
+    # Кеш модулей — в кеше GitLab: файлы должны быть удаляемыми (go clean, очистка рабочего каталога).
+    GOFLAGS: -modcacherw
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
     PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
@@ -67,6 +69,8 @@ release:
   interruptible: false
   # Выпуски одного проекта идут по очереди.
   resource_group: platform-ci-release
+  # Артефакты и dotenv ранних задач не нужны.
+  dependencies: []
   variables:
     PLATFORM_CI_GO_VERSION: $[[ inputs.go-version ]]
     PLATFORM_CI_WORKING_DIRECTORY: .
@@ -81,5 +85,5 @@ release:
       when: manual
       allow_failure: false
   script:
-    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" release-check VERSION="$VERSION" BRANCH=main RELEASE_PROXY_CHECK="$PLATFORM_CI_PROXY_CHECK"
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" release-check VERSION="$VERSION" BRANCH="$CI_DEFAULT_BRANCH" RELEASE_PROXY_CHECK="$PLATFORM_CI_PROXY_CHECK"
     - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" release-publish VERSION="$VERSION"

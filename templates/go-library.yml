@@ -47,6 +47,8 @@ spec:
     GOTOOLCHAIN: local
     GOMODCACHE: $CI_PROJECT_DIR/.go/mod
     GOCACHE: $CI_PROJECT_DIR/.go/cache
+    # Кеш модулей — в кеше GitLab: файлы должны быть удаляемыми (go clean, очистка рабочего каталога).
+    GOFLAGS: -modcacherw
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
     PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
@@ -142,7 +144,7 @@ $[[ inputs.artifact-prefix ]]test:
 $[[ inputs.artifact-prefix ]]integration:
   extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
   services:
-    - docker:dind
+    - docker:29.10.2-dind # renovate: datasource=docker depName=docker
   variables:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
