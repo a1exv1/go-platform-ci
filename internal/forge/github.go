@@ -11,8 +11,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 )
+
+// sha256Hex — sha256 в hex, как его пишет sha256sum.
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // GitHub — операции хостинга через REST API GitHub.
 type GitHub struct {
@@ -77,6 +81,12 @@ func (g *GitHub) CreateRelease(ctx context.Context, tag, sha, notes string, asse
 			return "", err
 		}
 		return resp.HTMLURL, nil
+	}
+	// Сумма проверяется до запросов: с неверной суммой загрузка всё равно провалится, а черновик лучше не создавать.
+	for _, a := range assets {
+		if !sha256Hex.MatchString(a.SHA256) {
+			return "", fmt.Errorf("вложение %s: sha256 %q — не 64 символа hex в нижнем регистре", a.Name, a.SHA256)
+		}
 	}
 	if err := g.deleteDrafts(ctx, tag); err != nil {
 		return "", err

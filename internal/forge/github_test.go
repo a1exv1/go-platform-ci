@@ -281,7 +281,7 @@ func TestCreateReleaseMissingAssetFile(t *testing.T) {
 	f := &fakeReleases{t: t, list: `[]`, uploaded: map[string]string{}}
 	g := server(t, f.handler)
 	_, err := g.CreateRelease(context.Background(), "v1.2.3", "abc", "notes",
-		[]Asset{{Name: "x", Path: filepath.Join(t.TempDir(), "nope")}})
+		[]Asset{{Name: "x", Path: filepath.Join(t.TempDir(), "nope"), SHA256: strings.Repeat("0", 64)}})
 	if err == nil || f.log[len(f.log)-1] != "DELETE /repos/o/r/releases/7" {
 		t.Fatalf("ошибка %v, запросы %q", err, f.log)
 	}
@@ -446,6 +446,20 @@ func TestCreateReleaseUploadHashMismatch(t *testing.T) {
 	for _, e := range f.log {
 		if strings.HasPrefix(e, "PATCH") {
 			t.Fatalf("публикация после подмены: %q", f.log)
+		}
+	}
+}
+
+// TestCreateReleaseBadAssetHash — неверная сумма вложения: ошибка до любого запроса, черновик не создаётся.
+func TestCreateReleaseBadAssetHash(t *testing.T) {
+	for _, sum := range []string{"", "abc", strings.Repeat("A", 64), strings.Repeat("0", 63) + "g"} {
+		f := &fakeReleases{t: t, list: `[]`, uploaded: map[string]string{}}
+		g := server(t, f.handler)
+		assets := assetFiles(t)
+		assets[1].SHA256 = sum
+		_, err := g.CreateRelease(context.Background(), "v1.2.3", "abc", "notes", assets)
+		if err == nil || !strings.Contains(err.Error(), "не 64 символа hex") || len(f.log) != 0 {
+			t.Fatalf("%q: ошибка %v, запросы %q", sum, err, f.log)
 		}
 	}
 }
