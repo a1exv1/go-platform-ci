@@ -54,14 +54,14 @@ spec:
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
     # Политика кеша по умолчанию — только чтение; pull-push — правилом задачи на ветке по умолчанию.
     PLATFORM_CI_CACHE_POLICY: pull
-  # Кеш на задачу: ключ — имя задачи (в матрице — с версией Go, CI_JOB_NAME_SLUG) и хеш go.sum;
-  # общего кеша и запасного ключа между задачами нет. Пишет кеш (pull-push) только пайплайн ветки
-  # по умолчанию — правило задачи задаёт PLATFORM_CI_CACHE_POLICY; в MR, ветках и тегах — только
-  # чтение (pull). Задачи публикации и выпуска кеш не используют (cache: []).
+  # Кеш на задачу: ключ — только имя задачи (CI_JOB_NAME_SLUG; в матрице с версией Go:
+  # library-test---1-27-5), без хеша go.sum: запасных ключей по префиксу у GitLab нет, и MR с новым
+  # go.sum (Renovate) всегда начинался бы с холодного кеша. Старые версии модулей копятся — сброс
+  # кнопкой Clear runner caches. Пишет кеш (pull-push) только пайплайн ветки по умолчанию — правило
+  # задачи задаёт PLATFORM_CI_CACHE_POLICY; в MR, ветках и тегах — только чтение (pull). Задачи
+  # с токеном на запись (выпуск, публикация, открытие MR) и upgrade кеш не используют (cache: []).
   cache:
-    key:
-      prefix: $CI_JOB_NAME_SLUG
-      files: ["**/go.sum"]
+    key: $CI_JOB_NAME_SLUG
     paths: [.go/]
     policy: $PLATFORM_CI_CACHE_POLICY
   before_script:

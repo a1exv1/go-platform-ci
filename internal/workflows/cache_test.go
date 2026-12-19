@@ -1,11 +1,11 @@
 package workflows
 
 // Кеш на задачу в обоих адаптерах: ключ своей задачи без общего запасного ключа, запись только
-// на ветке по умолчанию (в PR и MR — только чтение), у публикации и выпуска кеша нет.
+// на ветке по умолчанию (в PR и MR — только чтение). У задач с токеном на запись (выпуск,
+// публикация, открытие PR/MR) и у upgrade кеша нет.
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -17,10 +17,12 @@ import (
 // defaultBranchCond — условие записи кеша на GitHub: ref — ветка репозитория по умолчанию.
 const defaultBranchCond = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
 
-// noCacheJobs — задачи GitHub без кеша: публикация и выпуск (файл → задачи; "*" — все задачи файла).
+// noCacheJobs — задачи GitHub без кеша (файл → задачи; "*" — все задачи файла): задачи с токеном на
+// запись (выпуск, публикация, открытие PR) и platform-upgrade.
 var noCacheJobs = map[string][]string{
-	"release.yml":    {"*"},
-	"go-service.yml": {"image-publish"},
+	"release.yml":          {"*"},
+	"go-service.yml":       {"image-publish"},
+	"platform-upgrade.yml": {"*"},
 }
 
 func noCacheJob(file, job string) bool {
@@ -64,7 +66,7 @@ func cacheErrors(name string, w workflow, prefix string) []string {
 				errs = append(errs, fmt.Sprintf("%s: задача %s: actions/cache пишет кеш в любом ref — нужны actions/cache/restore и actions/cache/save", name, jn))
 			case "actions/cache/restore", "actions/cache/save":
 				if noCacheJob(name, jn) {
-					errs = append(errs, fmt.Sprintf("%s: задача %s: у публикации и выпуска кеша нет (%s)", name, jn, s.Uses))
+					errs = append(errs, fmt.Sprintf("%s: задача %s: у задачи с токеном на запись или platform-upgrade кеша нет (%s)", name, jn, s.Uses))
 				}
 			}
 			if actionName(s.Uses) == "actions/cache/restore" {
@@ -101,7 +103,7 @@ func cacheErrors(name string, w workflow, prefix string) []string {
 }
 
 // TestGitHubCachePerJob: у каждой задачи с кешем ключ начинается с имени задачи, restore-keys — только
-// её же, запись — только с условием на ветку по умолчанию; у release.yml и image-publish кеша нет.
+// её же, запись — только с условием на ветку по умолчанию; у release.yml, image-publish и platform-upgrade.yml кеша нет.
 func TestGitHubCachePerJob(t *testing.T) {
 	all := load(t)
 	saves := 0
@@ -197,7 +199,7 @@ jobs:
 		t.Errorf("save без условия: %d, want 2:\n%s", n, got)
 	}
 	errs = cacheErrors("release.yml", workflow{Jobs: map[string]job{"good": w.Jobs["good"]}}, "P-")
-	if !strings.Contains(strings.Join(errs, "\n"), "у публикации и выпуска кеша нет") {
+	if !strings.Contains(strings.Join(errs, "\n"), "кеша нет") {
 		t.Errorf("кеш в release.yml не найден: %v", errs)
 	}
 }
@@ -205,10 +207,12 @@ jobs:
 // gitlabCachePolicyVar — переменная политики кеша задач Go на GitLab.
 const gitlabCachePolicyVar = "PLATFORM_CI_CACHE_POLICY"
 
-// gitlabNoCacheJobs — задачи GitLab без кеша (cache: []): публикация и выпуск (ключ тела компонента).
+// gitlabNoCacheJobs — задачи GitLab без кеша (cache: []): задачи с токеном на запись (выпуск,
+// публикация, открытие MR) и upgrade (ключ тела компонента).
 var gitlabNoCacheJobs = map[string][]string{
-	"go-service": {"$[[ inputs.artifact-prefix ]]image-publish"},
-	"release":    {"release"},
+	"go-service":       {"$[[ inputs.artifact-prefix ]]image-publish"},
+	"release":          {"release"},
+	"platform-upgrade": {"upgrade"},
 }
 
 // extendsChain — имена задачи и её предков по extends (одна строка) внутри тела, от задачи вверх.
@@ -256,7 +260,7 @@ func gitlabCacheErrors(name string, body map[string]any, noCache []string) []str
 		cache, hasCache := inherited(body, chain, "cache", ".platform-ci-go")
 		if slices.Contains(noCache, jn) {
 			if l, ok := cache.([]any); !hasCache || !ok || len(l) != 0 {
-				errs = append(errs, fmt.Sprintf("%s: задача %s: у публикации и выпуска кеша нет (нужно cache: [])", name, jn))
+				errs = append(errs, fmt.Sprintf("%s: задача %s: у задачи с токеном на запись или upgrade кеша нет (нужно cache: [])", name, jn))
 			}
 			continue
 		}
@@ -293,19 +297,16 @@ func gitlabCacheErrors(name string, body map[string]any, noCache []string) []str
 
 func yamlUnmarshal(src string, v any) error { return yaml.Unmarshal([]byte(src), v) }
 
-// TestGitLabCachePerJob: кеш .platform-ci-go — на задачу (key.prefix $CI_JOB_NAME_SLUG, файлы
-// go.sum), политика — переменной (pull по умолчанию); каждая задача с этим кешем пишет его только
-// правилом ветки по умолчанию; публикация и выпуск — без кеша. Корневой .gitlab-ci.yml — так же.
+// TestGitLabCachePerJob: кеш .platform-ci-go — на задачу (ключ — ровно $CI_JOB_NAME_SLUG, без
+// go.sum: запасных ключей по префиксу у GitLab нет), политика — переменной (pull по умолчанию);
+// каждая задача с этим кешем пишет его только правилом ветки по умолчанию; задачи из
+// gitlabNoCacheJobs — без кеша. Корневой .gitlab-ci.yml — так же.
 func TestGitLabCachePerJob(t *testing.T) {
 	all := loadComponents(t)
 	goJob, _ := all[components[0]].Body[".platform-ci-go"].(map[string]any)
 	cache, _ := goJob["cache"].(map[string]any)
-	key, _ := cache["key"].(map[string]any)
-	if p, _ := key["prefix"].(string); !strings.Contains(p, "$CI_JOB_NAME_SLUG") {
-		t.Errorf(".platform-ci-go: cache.key.prefix %q без $CI_JOB_NAME_SLUG", p)
-	}
-	if f, _ := key["files"].([]any); !reflect.DeepEqual(f, []any{"**/go.sum"}) {
-		t.Errorf(".platform-ci-go: cache.key.files %v, want [**/go.sum]", f)
+	if k := cache["key"]; k != "$CI_JOB_NAME_SLUG" {
+		t.Errorf(".platform-ci-go: cache.key %v, want $CI_JOB_NAME_SLUG (имя задачи, в матрице — с версией Go)", k)
 	}
 	if _, ok := cache["fallback_keys"]; ok {
 		t.Error(".platform-ci-go: fallback_keys — общий запасной ключ между задачами")
@@ -333,10 +334,16 @@ func TestGitLabCachePerJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	root[".platform-ci-go"] = goJob
+	// upgrade в корне дополняет задачу компонента: ключи компонента, кроме переопределённых.
 	if up, ok := root["upgrade"].(map[string]any); ok {
-		up["extends"] = ".platform-ci-go"
+		comp, _ := all["platform-upgrade"].Body["upgrade"].(map[string]any)
+		for k, v := range comp {
+			if _, ok := up[k]; !ok {
+				up[k] = v
+			}
+		}
 	}
-	for _, e := range gitlabCacheErrors(".gitlab-ci.yml", root, []string{"release-notes"}) {
+	for _, e := range gitlabCacheErrors(".gitlab-ci.yml", root, []string{"release-notes", "upgrade"}) {
 		t.Error(e)
 	}
 }
@@ -385,7 +392,7 @@ other:
 		"задача norule: в rules нет правила ветки по умолчанию",
 		"задача anybranch: PLATFORM_CI_CACHE_POLICY=pull-push при if",
 		"задача override: cache переопределён",
-		"задача leak: у публикации и выпуска кеша нет",
+		"задача leak: у задачи с токеном на запись или upgrade кеша нет",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("нет %q в:\n%s", want, got)
