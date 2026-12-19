@@ -55,6 +55,7 @@ func hasAll(have []string, want ...string) bool {
 }
 
 func TestFixtureLibrary(t *testing.T) {
+	parallel(t)
 	root := repoRoot(t)
 	fixture := filepath.Join(root, "tests", "go-library")
 	t.Cleanup(func() {
@@ -295,6 +296,7 @@ func TestFixtureLibrary(t *testing.T) {
 // TestFixtureIgnoresGoCache — компоненты GitLab держат кеш модулей и сборки Go в каталоге проекта
 // (.go/mod, .go/cache). Мусор там не должен попадать в lint, test, tidy-check и generate-check.
 func TestFixtureIgnoresGoCache(t *testing.T) {
+	parallel(t)
 	c := makeCopy(t, "go-library")
 	// .gitignore потребителя на GitLab: .ci-out/ и .go/ (README).
 	writeFile(t, filepath.Join(c, ".gitignore"), ".bin/\n.golangci.yml\n.ci-out/\n.task/\n.go/\n")
@@ -338,6 +340,7 @@ func TestFixtureIgnoresGoCache(t *testing.T) {
 }
 
 func TestFixtureService(t *testing.T) {
+	parallel(t)
 	root := repoRoot(t)
 	service := filepath.Join(root, "tests", "go-service")
 	t.Cleanup(func() {

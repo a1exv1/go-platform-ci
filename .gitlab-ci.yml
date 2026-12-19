@@ -72,6 +72,10 @@ contract:
   extends: .ci-root-go
   stage: .post
   rules:
+    # Ветка по умолчанию пишет кеш задачи (.platform-ci-go).
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        PLATFORM_CI_CACHE_POLICY: pull-push
     - if: $CI_COMMIT_TAG == null
   needs:
     - job: library-version-check
@@ -122,6 +126,8 @@ contract:
 release-notes:
   extends: .ci-root-go
   stage: build
+  # Выпуск — без кеша (как задача release компонента).
+  cache: []
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
   script:

@@ -42,13 +42,18 @@ spec:
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
     PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
-  # Кеш только читается; пишет его одна задача — lint в go-library (policy: pull-push): так
-  # задачи пайплайна не перезаписывают кеш друг за другом, а в нём есть и кеш golangci-lint.
+    # Политика кеша по умолчанию — только чтение; pull-push — правилом задачи на ветке по умолчанию.
+    PLATFORM_CI_CACHE_POLICY: pull
+  # Кеш на задачу: ключ — только имя задачи (CI_JOB_NAME_SLUG; в матрице с версией Go:
+  # library-test---1-27-5), без хеша go.sum: запасных ключей по префиксу у GitLab нет, и MR с новым
+  # go.sum (Renovate) всегда начинался бы с холодного кеша. Старые версии модулей копятся — сброс
+  # кнопкой Clear runner caches. Пишет кеш (pull-push) только пайплайн ветки по умолчанию — правило
+  # задачи задаёт PLATFORM_CI_CACHE_POLICY; в MR, ветках и тегах — только чтение (pull). Задачи
+  # с токеном на запись (выпуск, публикация, открытие MR) и upgrade кеш не используют (cache: []).
   cache:
-    key:
-      files: ["**/go.sum"]
+    key: $CI_JOB_NAME_SLUG
     paths: [.go/]
-    policy: pull
+    policy: $PLATFORM_CI_CACHE_POLICY
   before_script:
     - uname -m
     - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
@@ -72,8 +77,9 @@ release:
   interruptible: false
   # Выпуски одного проекта идут по очереди.
   resource_group: platform-ci-release
-  # Артефакты и dotenv ранних задач не нужны.
+  # Артефакты и dotenv ранних задач не нужны. Без кеша: выпуск не читает и не пишет кеш задач.
   dependencies: []
+  cache: []
   variables:
     PLATFORM_CI_GO_VERSION: $[[ inputs.go-version ]]
     PLATFORM_CI_WORKING_DIRECTORY: .

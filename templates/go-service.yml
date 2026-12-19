@@ -86,13 +86,18 @@ include:
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
     PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
-  # Кеш только читается; пишет его одна задача — lint в go-library (policy: pull-push): так
-  # задачи пайплайна не перезаписывают кеш друг за другом, а в нём есть и кеш golangci-lint.
+    # Политика кеша по умолчанию — только чтение; pull-push — правилом задачи на ветке по умолчанию.
+    PLATFORM_CI_CACHE_POLICY: pull
+  # Кеш на задачу: ключ — только имя задачи (CI_JOB_NAME_SLUG; в матрице с версией Go:
+  # library-test---1-27-5), без хеша go.sum: запасных ключей по префиксу у GitLab нет, и MR с новым
+  # go.sum (Renovate) всегда начинался бы с холодного кеша. Старые версии модулей копятся — сброс
+  # кнопкой Clear runner caches. Пишет кеш (pull-push) только пайплайн ветки по умолчанию — правило
+  # задачи задаёт PLATFORM_CI_CACHE_POLICY; в MR, ветках и тегах — только чтение (pull). Задачи
+  # с токеном на запись (выпуск, публикация, открытие MR) и upgrade кеш не используют (cache: []).
   cache:
-    key:
-      files: ["**/go.sum"]
+    key: $CI_JOB_NAME_SLUG
     paths: [.go/]
-    policy: pull
+    policy: $PLATFORM_CI_CACHE_POLICY
   before_script:
     - uname -m
     - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
@@ -124,6 +129,10 @@ include:
       when: never
     - if: '"$[[ inputs.schedule-only ]]" == "true"'
       when: never
+    # Ветка по умолчанию пишет кеш задачи (.platform-ci-go).
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        PLATFORM_CI_CACHE_POLICY: pull-push
     - when: on_success
 
 $[[ inputs.artifact-prefix ]]arch-lint:
@@ -145,6 +154,10 @@ $[[ inputs.artifact-prefix ]]proto:
       variables:
         GIT_DEPTH: "0"
         GIT_FETCH_EXTRA_FLAGS: --prune --quiet +refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+    # Ветка по умолчанию пишет кеш задачи (.platform-ci-go).
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        PLATFORM_CI_CACHE_POLICY: pull-push
     - when: on_success
   script:
     - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" proto-lint
@@ -167,6 +180,10 @@ $[[ inputs.artifact-prefix ]]ko-image:
       when: never
     - if: '"$[[ inputs.publish ]]" == "true" && $CI_PIPELINE_SOURCE =~ /^(push|web|api)$/ && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_TAG =~ /^v/)'
       when: never
+    # Ветка по умолчанию пишет кеш задачи (.platform-ci-go).
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        PLATFORM_CI_CACHE_POLICY: pull-push
     - when: on_success
   script:
     - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" image PUSH=false MAIN_PACKAGE="$PLATFORM_CI_MAIN_PACKAGE" BUILDINFO_PACKAGE="$PLATFORM_CI_BUILDINFO_PACKAGE" IMAGE_NAME="$PLATFORM_CI_IMAGE_NAME"
@@ -178,10 +195,11 @@ $[[ inputs.artifact-prefix ]]ko-image:
 # Публикация в реестр проекта: только push, web или api по main или тегу v* при publish: true.
 # Стадия после проверок: красный коммит не публикуется. Вход в реестр — platform-ci
 # registry-login (CI_REGISTRY, CI_REGISTRY_USER, CI_REGISTRY_PASSWORD; пароль — через stdin).
-# Публикации не прерываются и идут по очереди.
+# Публикации не прерываются и идут по очереди. Без кеша: публикуемый образ собирается с нуля.
 $[[ inputs.artifact-prefix ]]image-publish:
   extends: .$[[ inputs.artifact-prefix ]]platform-ci-service
   stage: $[[ inputs.stage-publish ]]
+  cache: []
   interruptible: false
   resource_group: $[[ inputs.artifact-prefix ]]platform-ci-image-publish
   # Артефакты (.ci-out/) и dotenv ранних задач не нужны.

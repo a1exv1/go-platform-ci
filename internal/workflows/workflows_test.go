@@ -45,9 +45,12 @@ type job struct {
 }
 
 type step struct {
-	Name string `yaml:"name"`
-	Uses string `yaml:"uses"`
-	Run  string `yaml:"run"`
+	Name string         `yaml:"name"`
+	ID   string         `yaml:"id"`
+	If   string         `yaml:"if"`
+	Uses string         `yaml:"uses"`
+	Run  string         `yaml:"run"`
+	With map[string]any `yaml:"with"`
 }
 
 func load(t *testing.T) map[string]workflow {
