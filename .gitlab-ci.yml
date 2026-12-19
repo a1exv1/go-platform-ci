@@ -66,36 +66,53 @@ upgrade:
 # arch-lint) в needs тоже: сверка — после всех задач фикстур. Сборка образа — ko-image или
 # image-publish в зависимости от ветки (optional). service-integration — optional: у сервиса нет
 # *_integration_test.go (rules:exists), задачи нет. Имена в needs сверяет TestRootGitLabNeeds.
+# Все needs — optional: в пайплайне тега компоненты фикстур не подключаются, а GitLab проверяет
+# needs и у задачи, исключённой rules (иначе ошибка конфигурации «undefined need»).
 contract:
   extends: .ci-root-go
   stage: .post
   rules:
     - if: $CI_COMMIT_TAG == null
   needs:
-    - library-version-check
-    - library-lint
-    - library-tidy
-    - library-generate
-    - library-test
+    - job: library-version-check
+      optional: true
+    - job: library-lint
+      optional: true
+    - job: library-tidy
+      optional: true
+    - job: library-generate
+      optional: true
+    - job: library-test
+      optional: true
     # rules:exists: без *_integration_test.go задачи нет — тогда расхождение назовёт сам contract.
     - job: library-integration
       optional: true
-    - library-vuln
-    - service-version-check
-    - service-lint
-    - service-tidy
-    - service-generate
-    - service-test
-    - service-vuln
-    - service-arch-lint
-    - service-proto
+    - job: library-vuln
+      optional: true
+    - job: service-version-check
+      optional: true
+    - job: service-lint
+      optional: true
+    - job: service-tidy
+      optional: true
+    - job: service-generate
+      optional: true
+    - job: service-test
+      optional: true
+    - job: service-vuln
+      optional: true
+    - job: service-arch-lint
+      optional: true
+    - job: service-proto
+      optional: true
     - job: service-integration
       optional: true
     - job: service-ko-image
       optional: true
     - job: service-image-publish
       optional: true
-    - upgrade
+    - job: upgrade
+      optional: true
   script:
     - task test-contract CI=gitlab DIR=tests
 
