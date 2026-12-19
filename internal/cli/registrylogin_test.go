@@ -69,8 +69,9 @@ func TestRegistryLoginCustomEnv(t *testing.T) {
 		t.Fatalf("код %d: %s", code, stderr)
 	}
 	c := (*calls)[0]
-	if c.args[4] != "r.io" || c.args[6] != "u" || c.stdin != "p\n" {
-		t.Fatalf("%+v", c)
+	want := []string{"go", "run", "github.com/google/ko@v1", "login", "r.io", "-u", "u", "--password-stdin"}
+	if !slices.Equal(c.args, want) || c.stdin != "p\n" {
+		t.Fatalf("%+v, want args %q", c, want)
 	}
 }
 
