@@ -89,6 +89,7 @@ tasks:
           fi
           chmod +x "$tmp/$name"
           mv -f "$tmp/$name" .bin/platform-ci
+          echo "ci-install: platform-ci $ref — скачан и проверен $os/$arch" >&2
           exit 0
         fi
         echo "ci-install: platform-ci@$ref — go install ($reason)" >&2
@@ -293,14 +294,19 @@ tasks:
         done
 
   generate-check:
-    desc: go generate не меняет отслеживаемые файлы и не создаёт новых
+    desc: >-
+      go generate не меняет отслеживаемые файлы и не создаёт новых. Инструменты манифеста platform-ci
+      (buf, ko, …) доступны командам go:generate по имени: обёртки tool shims стоят первыми в PATH,
+      версия — закреплённая в манифесте и .platform-tools.yaml, скачивание — при первом вызове
+    deps: [ci-install]
     cmds:
-      - go generate ./...
+      - .bin/platform-ci tool shims --out .bin/tool-shims >/dev/null
+      - PATH="$PWD/.bin/tool-shims:$PATH" go generate ./...
       - git diff --exit-code
-      # .go/ в корне репозитория — кеш модулей и сборки компонентов GitLab: не результат go generate,
-      # даже если его нет в .gitignore.
+      # .go/ в корне репозитория — кеш модулей и сборки компонентов GitLab, .bin/ модуля — platform-ci,
+      # инструменты и обёртки: не результат go generate, даже если их нет в .gitignore.
       - |
-        untracked=$(git ls-files --others --exclude-standard -- ':(top,exclude).go')
+        untracked=$(git ls-files --others --exclude-standard -- ':(top,exclude).go' ':(exclude).bin')
         if [ -n "$untracked" ]; then
           echo "go generate создал неотслеживаемые файлы:" >&2
           echo "$untracked" >&2

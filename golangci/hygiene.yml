@@ -7,6 +7,12 @@ version: "2"
 # и собирает .golangci.yml = hygiene.yml + golden-path.yml + .golangci.local.yml.
 # Локальные правила depguard называются с префиксом local-.
 # ---------------------------------------------------------------------------
+run:
+  # Интеграционные тесты платформы — под тегом integration (task test-integration):
+  # без тега их файлы не попадают в анализ.
+  build-tags:
+    - integration
+
 linters:
   default: standard
   enable:

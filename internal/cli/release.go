@@ -19,6 +19,18 @@ import (
 
 // Подменяются в тестах.
 var (
+	// clockNow и sleepCtx — часы и пауза ожидания CI в release-check.
+	clockNow = time.Now
+	sleepCtx = func(ctx context.Context, d time.Duration) error {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return nil
+		}
+	}
 	download = release.Download
 	goEnv    = readGoEnv
 	gitHead  = readGitHead
@@ -83,7 +95,8 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 	repoURL := fs.String("repo-url", ci.RepoURL(), "адрес репозитория (по умолчанию из окружения CI, вне CI — git remote origin)")
 	sha := fs.String("sha", ci.SHA, "проверяемый коммит (по умолчанию из окружения CI, вне CI — HEAD рабочей копии)")
 	branch := fs.String("branch", "", "ветка выпуска: запуск на ней (в CI) и её SHA на сервере равен --sha; пусто — не проверять")
-	ciWorkflow := fs.String("ci-workflow", "", "файл workflow CI, чей последний запуск по push в --branch на коммите успешен; пусто — не проверять")
+	ciWorkflow := fs.String("ci-workflow", "", "файл workflow CI: все его запуски по push в --branch на коммите успешны; пусто — не проверять")
+	ciWait := fs.Duration("ci-wait", 10*time.Minute, "сколько ждать незавершённые запуски --ci-workflow (опрос каждые 20 с); 0 — не ждать")
 	proxyCheck := fs.Bool("proxy-check", true, "проверить, что proxy.golang.org отдаёт модуль по SHA")
 	goMod := fs.String("go-mod", "go.mod", "go.mod модуля")
 	secondURL := fs.String("second-ci-url", "", "адрес проекта второго CI (зеркало на GitLab): пайплайн на --sha в --branch должен быть успешным; пусто — не проверять")
@@ -100,6 +113,10 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 	}
 	if *ciWorkflow != "" && *branch == "" {
 		fail(env, cmd, "--ci-workflow требует --branch")
+		return 2
+	}
+	if *ciWait < 0 {
+		fail(env, cmd, "--ci-wait не может быть отрицательным: %s", *ciWait)
 		return 2
 	}
 	if *secondURL != "" && *branch == "" {
@@ -163,17 +180,17 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 			fail(env, cmd, "%v", err)
 			return 2
 		}
-		st, err := f.CIStatus(ctx, *sha, *branch, *ciWorkflow)
+		st, err := waitCI(ctx, env, cmd, f, *sha, *branch, *ciWorkflow, *ciWait)
 		switch {
 		case err != nil:
 			fail(env, cmd, "не удалось получить статус CI %s: %v", *ciWorkflow, err)
 			return 1
 		case st.State == forge.StateNone:
-			problems = append(problems, fmt.Sprintf("нет запуска %s по push в %s на %s: дождитесь CI и запустите выпуск заново", *ciWorkflow, *branch, *sha))
+			problems = append(problems, fmt.Sprintf("нет запуска %s по push в %s на %s за %s: дождитесь CI на %s и запустите выпуск заново", *ciWorkflow, *branch, *sha, *ciWait, *sha))
 		case st.State == forge.StatePending:
-			problems = append(problems, fmt.Sprintf("последний запуск %s на %s ещё не завершён (%s): дождитесь CI и запустите выпуск заново", *ciWorkflow, *sha, st.URL))
+			problems = append(problems, fmt.Sprintf("CI %s на %s не завершился за %s: дождитесь CI на %s: %s и запустите выпуск заново", *ciWorkflow, *sha, *ciWait, *sha, st.URL))
 		case st.State != forge.StateSuccess:
-			problems = append(problems, fmt.Sprintf("последний запуск %s на %s завершился неуспешно: %s", *ciWorkflow, *sha, st.URL))
+			problems = append(problems, fmt.Sprintf("запуск %s на %s завершился неуспешно: %s", *ciWorkflow, *sha, st.URL))
 		default:
 			fmt.Fprintf(env.Stdout, "%s: CI %s на %s успешен (%s)\n", cmd, *ciWorkflow, *sha, st.URL)
 		}
@@ -262,7 +279,7 @@ func checkSecondCI(ctx context.Context, env Env, cmd, projectURL, apiURL, sha, b
 	case st.State == forge.StatePending:
 		return []string{fmt.Sprintf("пайплайн второго CI на %s не завершён или ждёт ручного запуска (%s): дождитесь его и запустите выпуск заново", sha, st.URL)}, 0
 	default:
-		return []string{fmt.Sprintf("пайплайн второго CI на %s завершился неуспешно: %s", sha, st.URL)}, 0
+		return []string{fmt.Sprintf("пайплайн второго CI на %s завершился неуспешно: %s; повторите упавшие задачи в этом пайплайне (Retry): учитываются все пайплайны на коммите, новый итог не исправит", sha, st.URL)}, 0
 	}
 }
 
@@ -333,4 +350,31 @@ func hintURL(repoURL, remote string) string {
 		return ""
 	}
 	return strings.TrimSuffix(u, ".git")
+}
+
+// ciPollInterval — интервал опроса статуса CI в release-check: 10 минут ожидания — 30 запросов к API,
+// далеко от лимитов (GitHub: 1000 запросов в час на GITHUB_TOKEN; GitLab: от 2000 в минуту).
+const ciPollInterval = 20 * time.Second
+
+// waitCI опрашивает статус CI на коммите, пока запуски не завершены (или их ещё нет) и не прошло wait.
+// Неуспешный запуск возвращается сразу, без ожидания остальных (forge.CIStatus сводит итог по всем).
+func waitCI(ctx context.Context, env Env, cmd string, f forge.Forge, sha, branch, workflow string, wait time.Duration) (forge.Status, error) {
+	deadline := clockNow().Add(wait)
+	for {
+		st, err := f.CIStatus(ctx, sha, branch, workflow)
+		if err != nil {
+			return st, fmt.Errorf("запрос к хостингу: %w", err)
+		}
+		if st.State != forge.StatePending && st.State != forge.StateNone {
+			return st, nil
+		}
+		left := deadline.Sub(clockNow())
+		if left <= 0 {
+			return st, nil
+		}
+		fmt.Fprintf(env.Stdout, "%s: CI %s на %s ещё не завершён (%s), жду до %s\n", cmd, workflow, sha, st.URL, left.Round(time.Second))
+		if err := sleepCtx(ctx, min(ciPollInterval, left)); err != nil {
+			return st, fmt.Errorf("ожидание CI: %w", err)
+		}
+	}
 }

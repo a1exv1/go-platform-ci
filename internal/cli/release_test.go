@@ -200,6 +200,8 @@ func TestReleaseCheckSecondCI(t *testing.T) {
 	}{
 		{"успех", `[{"status":"success","web_url":"https://gitlab.com/p/-/pipelines/1"}]`, 0, "второй CI на abc успешен"},
 		{"упал", `[{"status":"failed","web_url":"https://gitlab.com/p/-/pipelines/2"}]`, 1, "https://gitlab.com/p/-/pipelines/2"},
+		// Учитываются все пайплайны на коммите: упавший не перекрывается более новым успешным.
+		{"упал, новый успешен", `[{"status":"success","web_url":"https://gitlab.com/p/-/pipelines/5"},{"status":"failed","web_url":"https://gitlab.com/p/-/pipelines/2"}]`, 1, "pipelines/2; повторите упавшие задачи в этом пайплайне (Retry)"},
 		{"ручной запуск", `[{"status":"manual","web_url":"https://gitlab.com/p/-/pipelines/3"}]`, 1, "https://gitlab.com/p/-/pipelines/3"},
 		{"отменён", `[{"status":"canceled","web_url":"https://gitlab.com/p/-/pipelines/4"}]`, 1, "https://gitlab.com/p/-/pipelines/4"},
 		{"нет пайплайна", `[]`, 1, "glab ci run -R a1exv1/go-platform-ci -b main"},

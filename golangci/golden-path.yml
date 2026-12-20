@@ -3,9 +3,28 @@
 # Они говорят, чего платформа не поставляет. Проекту вне платформы правило
 # можно отключить в .golangci.local.yml: linters.settings.depguard.rules.<имя>: null.
 # Модули платформы отключать правила не могут.
+# Кроме depguard, слой включает forbidigo: глобальный http.DefaultServeMux и функции
+# на нём. net/http/pprof (debug-сервер httpserver) в init регистрирует pprof на
+# DefaultServeMux, и сервис, отдающий DefaultServeMux наружу, публикует pprof.
+# forbidigo сверяет идентификаторы, а не аргументы, поэтому ListenAndServe(addr, nil)
+# не отличить от вызова с обработчиком: функции запрещены целиком. Методы
+# *http.ServeMux и *http.Server (mux.HandleFunc, srv.ListenAndServe) не задеты.
+# null это правило не отключает (null — только для правил depguard): осознанное
+# использование — //nolint:forbidigo // <причина>.
 # ---------------------------------------------------------------------------
 linters:
+  enable:
+    - forbidigo
   settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^http\.(DefaultServeMux|Handle|HandleFunc|ListenAndServe|ListenAndServeTLS)$
+          pkg: ^net/http$
+          msg: >-
+            глобальный http.DefaultServeMux: net/http/pprof регистрирует на нём pprof в init, и сервер
+            на DefaultServeMux публикует pprof. Нужен свой *http.ServeMux и *http.Server (в золотом
+            пути — httpserver)
     depguard:
       rules:
         golden-di:

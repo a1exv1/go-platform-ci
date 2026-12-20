@@ -40,6 +40,10 @@ func TestCIStatus(t *testing.T) {
 		{"успех", `{"total_count":1,"workflow_runs":[{"status":"completed","conclusion":"success","html_url":"u"}]}`, StateSuccess},
 		{"провал", `{"total_count":1,"workflow_runs":[{"status":"completed","conclusion":"failure","html_url":"u"}]}`, StateFailure},
 		{"отменён", `{"total_count":1,"workflow_runs":[{"status":"completed","conclusion":"cancelled","html_url":"u"}]}`, StateFailure},
+		// Несколько прогонов на одном sha (после слияния бывает два): итог — по всем.
+		{"два: успех и идёт", `{"total_count":2,"workflow_runs":[{"status":"in_progress","html_url":"u"},{"status":"completed","conclusion":"success","html_url":"v"}]}`, StatePending},
+		{"два: идёт и провал — отказ сразу", `{"total_count":2,"workflow_runs":[{"status":"in_progress","html_url":"u"},{"status":"completed","conclusion":"failure","html_url":"v"}]}`, StateFailure},
+		{"два: оба успешны", `{"total_count":2,"workflow_runs":[{"status":"completed","conclusion":"success","html_url":"u"},{"status":"completed","conclusion":"success","html_url":"v"}]}`, StateSuccess},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -48,7 +52,7 @@ func TestCIStatus(t *testing.T) {
 					t.Errorf("путь %s", r.URL.Path)
 				}
 				q := r.URL.Query()
-				if q.Get("head_sha") != "abc" || q.Get("branch") != "main" || q.Get("event") != "push" || q.Get("per_page") != "1" {
+				if q.Get("head_sha") != "abc" || q.Get("branch") != "main" || q.Get("event") != "push" || q.Get("per_page") != "100" {
 					t.Errorf("query %s", r.URL.RawQuery)
 				}
 				if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("X-GitHub-Api-Version") == "" {
@@ -59,6 +63,10 @@ func TestCIStatus(t *testing.T) {
 			st, err := g.CIStatus(context.Background(), "abc", "main", "ci.yml")
 			if err != nil || st.State != c.want {
 				t.Fatalf("%+v %v, want %s", st, err, c.want)
+			}
+			// Адрес — прогона, определившего итог (для двух прогонов «провал» — второй).
+			if strings.Contains(c.name, "провал —") && st.URL != "v" {
+				t.Fatalf("URL %q, ожидался адрес упавшего прогона", st.URL)
 			}
 		})
 	}

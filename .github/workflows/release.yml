@@ -38,7 +38,7 @@ on:
         type: string
         required: true
       ci-workflow:
-        description: Файл workflow CI, чей последний запуск на коммите (push в main) должен быть успешным
+        description: Файл workflow CI, все запуски которого на коммите (push в main) должны быть успешными; незавершённые release-check ждёт до 10 минут
         type: string
         default: ci.yml
       environment:
@@ -113,8 +113,9 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
-      # Запуск на main, main на сервере не ушла вперёд, CHANGELOG, теги, последний запуск ci-workflow
-      # по push в main на коммите успешен, модуль виден в proxy.golang.org. Дата выпуска — UTC.
+      # Запуск на main, main на сервере не ушла вперёд, CHANGELOG, теги, все запуски ci-workflow
+      # по push в main на коммите успешны (незавершённые — ждёт до 10 минут), модуль виден в
+      # proxy.golang.org. Дата выпуска — UTC.
       - name: task release-check
         env:
           GH_TOKEN: ${{ github.token }}

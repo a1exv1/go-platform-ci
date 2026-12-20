@@ -29,9 +29,12 @@ type GitHub struct {
 	Client *http.Client
 }
 
-// CIStatus — последний запуск workflow по push на коммите sha в ветке ref.
+// CIStatus — итог всех запусков workflow по push на коммите sha в ветке ref (после слияния их бывает
+// несколько): хотя бы один завершился неуспешно — StateFailure, иначе хотя бы один не завершён —
+// StatePending, иначе StateSuccess. Повтор (re-run) — тот же запуск, а не новый. URL — запуска,
+// определившего итог.
 func (g *GitHub) CIStatus(ctx context.Context, sha, ref, workflow string) (Status, error) {
-	q := url.Values{"head_sha": {sha}, "branch": {ref}, "event": {"push"}, "per_page": {"1"}}
+	q := url.Values{"head_sha": {sha}, "branch": {ref}, "event": {"push"}, "per_page": {"100"}}
 	path := "/repos/" + g.Repo + "/actions/workflows/" + url.PathEscape(workflow) + "/runs?" + q.Encode()
 	var resp struct {
 		TotalCount int `json:"total_count"`
@@ -44,18 +47,18 @@ func (g *GitHub) CIStatus(ctx context.Context, sha, ref, workflow string) (Statu
 	if err := g.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
 		return Status{}, err
 	}
-	if len(resp.Runs) == 0 {
-		return Status{State: StateNone}, nil
+	states := make([]Status, 0, len(resp.Runs))
+	for _, r := range resp.Runs { // новые запуски — первыми
+		switch {
+		case r.Status != "completed":
+			states = append(states, Status{State: StatePending, URL: r.HTMLURL})
+		case r.Conclusion == "success":
+			states = append(states, Status{State: StateSuccess, URL: r.HTMLURL})
+		default:
+			states = append(states, Status{State: StateFailure, URL: r.HTMLURL})
+		}
 	}
-	r := resp.Runs[0] // новые запуски — первыми
-	switch {
-	case r.Status != "completed":
-		return Status{State: StatePending, URL: r.HTMLURL}, nil
-	case r.Conclusion == "success":
-		return Status{State: StateSuccess, URL: r.HTMLURL}, nil
-	default:
-		return Status{State: StateFailure, URL: r.HTMLURL}, nil
-	}
+	return combine(states), nil
 }
 
 // CreateRelease создаёт тег и релиз на коммите sha. Без вложений — один POST, как в v0.4.

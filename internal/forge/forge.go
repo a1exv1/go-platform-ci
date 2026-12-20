@@ -21,7 +21,7 @@ const (
 	StateNone    = "none"
 )
 
-// Status — итог последнего запуска CI на коммите.
+// Status — итог запусков CI на коммите (forge.CIStatus сводит их в один).
 type Status struct {
 	// State — success, failure, pending (запуск не завершён) или none (запусков нет).
 	State string
@@ -31,7 +31,7 @@ type Status struct {
 
 // Forge — операции хостинга.
 type Forge interface {
-	// CIStatus — итог последнего запуска CI по push на коммите sha в ветке ref.
+	// CIStatus — итог всех запусков CI по push на коммите sha в ветке ref (см. combine).
 	// GitHub: GET /repos/{repo}/actions/workflows/{workflow}/runs?head_sha&branch&event=push&per_page=1.
 	// GitLab: GET /projects/:id/pipelines?sha&ref&per_page=1&order_by=id&sort=desc, workflow не используется.
 	CIStatus(ctx context.Context, sha, ref, workflow string) (Status, error)
@@ -163,4 +163,17 @@ func scrubTruncate(msg, token string) string {
 		msg = string(r[:200]) + "…"
 	}
 	return msg
+}
+
+// combine сводит статусы запусков на одном коммите (новые — первыми): первый неуспешный — StateFailure,
+// иначе первый незавершённый — StatePending, иначе первый (самый новый) — StateSuccess; пусто — StateNone.
+func combine(states []Status) Status {
+	for _, want := range []string{StateFailure, StatePending, StateSuccess} {
+		for _, s := range states {
+			if s.State == want {
+				return s
+			}
+		}
+	}
+	return Status{State: StateNone}
 }

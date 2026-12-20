@@ -50,7 +50,10 @@ func stubGit(t *testing.T, g *fakeGit) {
 }
 
 type fakeForge struct {
-	status   forge.Status
+	status forge.Status
+	// statuses — ответы CIStatus по очереди (последний повторяется); пусто — status.
+	statuses []forge.Status
+	calls    int
 	err      error
 	created  []string
 	assets   [][]forge.Asset
@@ -58,7 +61,27 @@ type fakeForge struct {
 }
 
 func (f *fakeForge) CIStatus(context.Context, string, string, string) (forge.Status, error) {
+	f.calls++
+	if len(f.statuses) > 0 {
+		return f.statuses[min(f.calls, len(f.statuses))-1], f.err
+	}
 	return f.status, f.err
+}
+
+// stubClock подменяет часы и паузу ожидания CI: пауза сдвигает часы, а не спит. Возвращает число пауз.
+func stubClock(t *testing.T) *int {
+	t.Helper()
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	sleeps := 0
+	oldNow, oldSleep := clockNow, sleepCtx
+	clockNow = func() time.Time { return now }
+	sleepCtx = func(_ context.Context, d time.Duration) error {
+		sleeps++
+		now = now.Add(d)
+		return nil
+	}
+	t.Cleanup(func() { clockNow, sleepCtx = oldNow, oldSleep })
+	return &sleeps
 }
 
 func (f *fakeForge) CreateRelease(_ context.Context, tag, sha, notes string, assets []forge.Asset) (string, error) {
@@ -103,8 +126,8 @@ func TestReleaseCheckBranchAndCI(t *testing.T) {
 		{"запуск не на main", with(ghMain, "GITHUB_REF_NAME", "feat"), fakeGit{mainSHA: "abc"}, forge.Status{State: forge.StateSuccess}, 1, "только на ветке main"},
 		{"запуск на теге", with(with(ghMain, "GITHUB_REF_TYPE", "tag"), "GITHUB_REF_NAME", "v0.1.0"), fakeGit{mainSHA: "abc"}, forge.Status{State: forge.StateSuccess}, 1, "теге v0.1.0"},
 		{"main ушла вперёд", ghMain, fakeGit{mainSHA: "def"}, forge.Status{State: forge.StateSuccess}, 1, "ушла вперёд"},
-		{"CI не запускался", ghMain, fakeGit{mainSHA: "abc"}, forge.Status{State: forge.StateNone}, 1, "нет запуска ci.yml"},
-		{"CI идёт", ghMain, fakeGit{mainSHA: "abc"}, forge.Status{State: forge.StatePending, URL: "u"}, 1, "ещё не завершён"},
+		{"CI не запускался", ghMain, fakeGit{mainSHA: "abc"}, forge.Status{State: forge.StateNone}, 1, "нет запуска ci.yml по push в main на abc за 10m0s: дождитесь CI на abc"},
+		{"CI идёт", ghMain, fakeGit{mainSHA: "abc"}, forge.Status{State: forge.StatePending, URL: "u"}, 1, "CI ci.yml на abc не завершился за 10m0s: дождитесь CI на abc: u"},
 		{"CI красный", ghMain, fakeGit{mainSHA: "abc"}, forge.Status{State: forge.StateFailure, URL: "u"}, 1, "неуспешно"},
 		{"тег уже есть", ghMain, fakeGit{mainSHA: "abc", tags: map[string]string{"v0.2.0": "abc"}}, forge.Status{State: forge.StateSuccess}, 1, "уже есть"},
 	}
@@ -114,6 +137,7 @@ func TestReleaseCheckBranchAndCI(t *testing.T) {
 			g := c.git
 			stubGit(t, &g)
 			stubForge(t, &fakeForge{status: c.status})
+			stubClock(t)
 			code, stdout, stderr := run(t, c.env, checkArgs(d)...)
 			if code != c.code || !strings.Contains(stdout+stderr, c.want) {
 				t.Fatalf("код %d, want %d; stdout %q; stderr %q", code, c.code, stdout, stderr)
@@ -123,6 +147,45 @@ func TestReleaseCheckBranchAndCI(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Ожидание CI: опрос каждые 20 с до --ci-wait; неуспешный прогон — отказ сразу; 0 — без ожидания.
+func TestReleaseCheckCIWait(t *testing.T) {
+	pending := forge.Status{State: forge.StatePending, URL: "u"}
+	cases := []struct {
+		name     string
+		args     []string
+		statuses []forge.Status
+		code     int
+		calls    int
+		want     string
+	}{
+		{"дождались успеха", nil, []forge.Status{{State: forge.StateNone}, pending, pending, {State: forge.StateSuccess, URL: "u"}}, 0, 4, "успешен"},
+		{"провал во время ожидания — сразу", nil, []forge.Status{pending, {State: forge.StateFailure, URL: "f"}}, 1, 2, "завершился неуспешно: f"},
+		{"истекло", []string{"--ci-wait", "1m"}, []forge.Status{pending}, 1, 4, "не завершился за 1m0s: дождитесь CI на abc: u"},
+		{"без ожидания", []string{"--ci-wait", "0"}, []forge.Status{pending}, 1, 1, "дождитесь CI на abc: u"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := releaseDir(t)
+			stubGit(t, &fakeGit{mainSHA: "abc"})
+			f := &fakeForge{statuses: c.statuses}
+			stubForge(t, f)
+			sleeps := stubClock(t)
+			code, stdout, stderr := run(t, ghMain, checkArgs(d, c.args...)...)
+			if code != c.code || !strings.Contains(stdout+stderr, c.want) || f.calls != c.calls || *sleeps != c.calls-1 {
+				t.Fatalf("код %d (want %d), запросов %d (want %d), пауз %d; stdout %q; stderr %q", code, c.code, f.calls, c.calls, *sleeps, stdout, stderr)
+			}
+		})
+	}
+	t.Run("отрицательное --ci-wait — ошибка аргументов", func(t *testing.T) {
+		d := releaseDir(t)
+		stubGit(t, &fakeGit{mainSHA: "abc"})
+		stubForge(t, &fakeForge{})
+		if code, _, _ := run(t, ghMain, checkArgs(d, "--ci-wait", "-1s")...); code != 2 {
+			t.Fatalf("код %d", code)
+		}
+	})
 }
 
 func TestReleaseCheckGitError(t *testing.T) {

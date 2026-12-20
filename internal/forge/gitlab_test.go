@@ -42,7 +42,7 @@ func TestGitLabCIStatus(t *testing.T) {
 					t.Errorf("путь %s", got)
 				}
 				q := r.URL.Query()
-				if q.Get("sha") != "abc" || q.Get("ref") != "main" || q.Get("per_page") != "1" ||
+				if q.Get("sha") != "abc" || q.Get("ref") != "main" || q.Get("per_page") != "100" ||
 					q.Get("order_by") != "id" || q.Get("sort") != "desc" {
 					t.Errorf("query %s", r.URL.RawQuery)
 				}
@@ -54,6 +54,21 @@ func TestGitLabCIStatus(t *testing.T) {
 			st, err := g.CIStatus(context.Background(), "abc", "main", "ignored.yml")
 			if err != nil || st.State != want || st.URL != "https://gl/p/1" {
 				t.Fatalf("%+v %v, want %s", st, err, want)
+			}
+		})
+	}
+	// Несколько пайплайнов на одном sha: итог — по всем, упавший — отказ сразу.
+	for name, c := range map[string]struct{ body, want, url string }{
+		"успех и идёт":   {`[{"status":"running","web_url":"a"},{"status":"success","web_url":"b"}]`, StatePending, "a"},
+		"идёт и провал":  {`[{"status":"running","web_url":"a"},{"status":"failed","web_url":"b"}]`, StateFailure, "b"},
+		"оба успешны":    {`[{"status":"success","web_url":"a"},{"status":"success","web_url":"b"}]`, StateSuccess, "a"},
+		"провал и успех": {`[{"status":"success","web_url":"a"},{"status":"canceled","web_url":"b"}]`, StateFailure, "b"},
+	} {
+		t.Run("несколько: "+name, func(t *testing.T) {
+			g := glServer(t, "JOB-TOKEN", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, c.body) })
+			st, err := g.CIStatus(context.Background(), "abc", "main", "")
+			if err != nil || st.State != c.want || st.URL != c.url {
+				t.Fatalf("%+v %v, want %s %s", st, err, c.want, c.url)
 			}
 		})
 	}
