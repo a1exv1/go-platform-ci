@@ -275,11 +275,22 @@ tasks:
         if [ -f tools/go.mod ]; then go -C tools mod tidy; fi
 
   tidy-check:
-    desc: Проверить, что go mod tidy ничего не меняет
+    desc: >-
+      Проверить, что go mod tidy ничего не меняет. При расхождении — подсказка с каталогом модуля от корня
+      репозитория: модуль examples/ с replace ../ расходится, когда корень обновили без tidy в examples
     cmds:
-      - go mod tidy -diff
       - |
-        if [ -f tools/go.mod ]; then go -C tools mod tidy -diff; fi
+        dir=$(git rev-parse --show-prefix 2>/dev/null || true)
+        dir=${dir%/}
+        for m in . tools; do
+          [ -f "$m/go.mod" ] || continue
+          if ! go -C "$m" mod tidy -diff; then
+            where=${dir:-.}
+            if [ "$m" != . ]; then where=${dir:+$dir/}$m; fi
+            echo "tidy-check: выполните \`go mod tidy\` в $where и закоммитьте go.mod и go.sum" >&2
+            exit 1
+          fi
+        done
 
   generate-check:
     desc: go generate не меняет отслеживаемые файлы и не создаёт новых

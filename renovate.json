@@ -1,5 +1,17 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Сам ci использует свой пресет с основной ветки (без тега, чтобы не ссылаться на собственный будущий релиз)",
-  "extends": ["local>a1exv1/go-platform-ci//renovate/default"]
+  "description": "Сам ci использует свой пресет с основной ветки (без тега, чтобы не ссылаться на собственный будущий релиз). ignorePaths — список пресета плюс **/testdata/**: версии в фикстурах тестов (gitlab-consumer держит v0.3.0, старые пары инструментов) — данные тестов, а не зависимости",
+  "extends": ["local>a1exv1/go-platform-ci//renovate/default"],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**",
+    "**/testdata/**"
+  ]
 }

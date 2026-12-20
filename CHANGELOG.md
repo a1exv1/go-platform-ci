@@ -4,9 +4,33 @@
 
 ## [Unreleased]
 
+### Добавлено
+
+- Фикстура библиотеки с модулем `examples/` (`tests/go-library/examples`: свой `go.mod` с `replace ../` и свой `Taskfile.yml`) и задача `fixture-examples` в `ci.yml` — второй вызов `go-library.yml`, как у библиотек с примерами.
+- ADR 0007: находки потребителей v0.6.
+
 ### Изменено
 
 - `.gitignore`: единый эталон для всех репозиториев платформы и проектов на ней (README, раздел «`.gitignore`»); `.gitignore` репозитория `ci` приведён к нему.
+- Пресеты Renovate: Renovate теперь читает каталоги `examples/` (`go.mod`, `Taskfile.yml`, Dockerfile, workflows). Раньше `config:recommended` исключал их через `:ignoreModulesAndTests`. `ignorePaths` в `default` — тот же список без `**/examples/**`. У потребителей возможны новые PR.
+- Пресет `default`: `?ref=` ci обновляется в любом `Taskfile.yml` (в том числе `examples/Taskfile.yml`) одним PR с корнем.
+- Пресет `library`: не обновляется ни один `go.mod` (`**/go.mod`, раньше — только корень). PR `[SECURITY]` поднимает уязвимую зависимость в корне и в `examples/go.mod` одной веткой, `go mod tidy` выполняется в обоих модулях.
+- Пресет `default`: пакеты `a1exv1/go-platform-*` (теги `ci`, компоненты GitLab, Go-модули платформы) — без задержки `minimumReleaseAge`, остальные зависимости — по-прежнему 3 дня.
+- Пресет `default`: `semanticCommits: "enabled"` — заголовки PR `chore(deps): …` и в репозитории с короткой историей.
+- `tidy-check` при расхождении пишет «выполните `go mod tidy` в <каталог> и закоммитьте go.mod и go.sum» (каталог модуля от корня репозитория).
+- Workflows `ci` идут на `ubuntu-26.04` (было `ubuntu-24.04`); итоговая задача `ci-ok` — на `ubuntu-slim`, как в примере README для потребителей.
+- Node.js в `ci.yml` — 26.15.1 (было 24.24.0).
+
+### Исправлено
+
+- Панель Renovate: `lookupUpdates error` в `templates/*.yml`. Пара Task в компонентах GitLab хранит версию с префиксом `v` (`PLATFORM_CI_TASK_VERSION: "v3.55.0"`): по ней Renovate ищет выпуск для `currentDigest`, а без `v` запрос отвечал 404. Ссылка на архив принимает значение с `v` и без него.
+
+### Что сделать руками
+
+- `ci-ok` в `ci.yml` потребителя: `runs-on: ubuntu-26.04` заменить на `runs-on: ubuntu-slim` (README, «Настройки репозитория потребителя»). Имя обязательной проверки не меняется.
+- `httpserver`, `pg`: удалить из `renovate.json` локальный `customManagers` для `examples/Taskfile.yml`, иначе файл будет извлечён дважды (до v0.6.0 он не срабатывал: каталог `examples/` был исключён). После перехода проверить: в панели Renovate `examples/Taskfile.yml` указан ровно один раз.
+- `httpserver`, `pg` и другие библиотеки с `examples/`: PR Renovate на v0.6.0 строится ещё старым пресетом (`#v0.5.0`), который не читает `examples/`. Поднимите `?ref=` в `examples/Taskfile.yml` вручную в этом же PR, иначе `version-check` в `examples` упадёт. Следующие выпуски Renovate поднимет сам.
+- `httpserver`: строка `"semanticCommits": "enabled"` в `renovate.json` лишняя — это теперь умолчание пресета.
 
 ## [0.5.0] - 2026-12-19
 

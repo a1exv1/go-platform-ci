@@ -1,8 +1,20 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Общий пресет платформы: версии инструментов (манифест и дополнение), workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z",
+  "description": "Общий пресет платформы: версии инструментов (манифест и дополнение), workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z. ignorePaths — список :ignoreModulesAndTests из config:recommended без **/examples/**: модуль examples/ библиотеки (go.mod с replace ../, свой Taskfile) обновляется вместе с корнем (ADR 0007)",
   "extends": ["config:recommended", ":configMigration"],
   "minimumReleaseAge": "3 days",
+  "semanticCommits": "enabled",
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
+  ],
   "postUpdateOptions": ["gomodTidy"],
   "gitlabci": {
     "managerFilePatterns": ["/(^|/)\\.gitlab-ci\\.ya?ml$/", "/(^|/)\\.gitlab/.+\\.ya?ml$/"]
@@ -50,9 +62,9 @@
       ]
     },
     {
-      "description": "Версия ci в include удалённого Taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/<файл>.yml?ref=vX.Y.Z",
+      "description": "Версия ci в include удалённого Taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/<файл>.yml?ref=vX.Y.Z. Любой Taskfile.yml репозитория: корень и модуль examples/ (свой Taskfile)",
       "customType": "regex",
-      "managerFilePatterns": ["/^Taskfile\\.ya?ml$/"],
+      "managerFilePatterns": ["/(^|/)Taskfile\\.ya?ml$/"],
       "matchStrings": [
         "https://github\\.com/(?<depName>a1exv1/go-platform-ci)\\.git//[\\w./-]+\\?ref=(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
@@ -91,8 +103,8 @@
       "enabled": false
     },
     {
-      "description": "Task: теги go-task/task с префиксом v (v3.55.0), а в workflows версия без него (3.55.0)",
-      "matchDatasources": ["github-releases", "github-release-attachments"],
+      "description": "Task: теги go-task/task с префиксом v (v3.55.0), а во входе task-version workflows версия без него (3.55.0). Только github-releases: пара в компонентах (github-release-attachments) хранит версию с v — по ней Renovate ищет выпуск для currentDigest, без v поиск отвечает 404 (lookupUpdates error)",
+      "matchDatasources": ["github-releases"],
       "matchPackageNames": ["go-task/task"],
       "extractVersion": "^v(?<version>\\d+\\.\\d+\\.\\d+)$"
     },
@@ -100,6 +112,11 @@
       "description": "golangci-lint: бинарник из манифеста инструментов и action обновляются вместе",
       "matchPackageNames": ["golangci/golangci-lint", "golangci/golangci-lint-action"],
       "groupName": "golangci-lint"
+    },
+    {
+      "description": "Пакеты платформы (теги ci: workflow, ?ref= Taskfile, пресет, компоненты GitLab; Go-модули github.com/a1exv1/go-platform-*) — без задержки minimumReleaseAge: выпуск платформы проверен её CI до тега, а PR на него не должен три дня ждать в «Pending Status Checks». Чужие зависимости — три дня, как выше",
+      "matchPackageNames": ["a1exv1/go-platform-*", "github.com/a1exv1/go-platform-*", "gitlab.com/a1exv1/go-platform-*"],
+      "minimumReleaseAge": null
     },
     {
       "description": "ci: вызовы workflow, ?ref= в Taskfile, тег пресета и компоненты GitLab — одним обновлением",

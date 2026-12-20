@@ -1,0 +1,6 @@
+# Старая пара Task для TestRenovateTaskLookup: версия с префиксом v, как в templates/*.yml.
+# sha256 — архив task_linux_amd64.tar.gz выпуска v3.50.0 (task_checksums.txt выпуска).
+.platform-ci-go:
+  variables:
+    PLATFORM_CI_TASK_VERSION: "v3.50.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
+    PLATFORM_CI_TASK_SHA256: "d449ba85ab85a0769989d78f8b9872938e4ba9347f7f4f925f73d98272a0a655"

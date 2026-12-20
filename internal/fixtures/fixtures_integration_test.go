@@ -180,11 +180,32 @@ func TestFixtureLibrary(t *testing.T) {
 			t.Fatal("нет сводки «пропущено»")
 		}
 	})
-	t.Run("tidy-check падает на лишнем require", func(t *testing.T) {
+	t.Run("tidy-check падает на лишнем require, подсказка с каталогом модуля", func(t *testing.T) {
 		c := makeCopy(t, "go-library")
 		writeFile(t, filepath.Join(c, "go.mod"), readFile(t, filepath.Join(c, "go.mod"))+"\nrequire example.com/unused v1.0.0\n")
 		out, err := task(t, c, "tidy-check")
 		expect(t, false, out, err)
+		if !strings.Contains(out, "tidy-check: выполните `go mod tidy` в . и закоммитьте go.mod и go.sum") {
+			t.Fatalf("нет подсказки:\n%s", out)
+		}
+	})
+	t.Run("examples: tidy-check на чистой копии", func(t *testing.T) {
+		out, err := task(t, filepath.Join(good, "examples"), "tidy-check")
+		expect(t, true, out, err)
+	})
+	// Как PR Renovate до v0.6.0 (pg #4): корень обновлён, examples/ с replace ../ — нет.
+	t.Run("examples: корень обновлён без tidy в examples — tidy-check падает с подсказкой", func(t *testing.T) {
+		c := makeCopy(t, "go-library")
+		for _, args := range [][]string{{"get", "golang.org/x/sys@v0.50.0"}, {"mod", "tidy"}} {
+			if out, err := run(t, c, nil, "go", args...); err != nil {
+				t.Fatalf("go %v: %v\n%s", args, err, out)
+			}
+		}
+		out, err := task(t, filepath.Join(c, "examples"), "tidy-check")
+		expect(t, false, out, err)
+		if !strings.Contains(out, "tidy-check: выполните `go mod tidy` в examples и закоммитьте go.mod и go.sum") {
+			t.Fatalf("нет подсказки с каталогом examples:\n%s", out)
+		}
 	})
 	t.Run("generate-check падает на испорченном файле", func(t *testing.T) {
 		c := makeCopy(t, "go-library")

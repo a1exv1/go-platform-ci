@@ -95,7 +95,7 @@ jobs:
   arch-lint:
     name: arch-lint
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:
@@ -149,7 +149,7 @@ jobs:
   proto:
     name: proto
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:
@@ -216,7 +216,7 @@ jobs:
     if: github.event_name != 'schedule' && !inputs.schedule-only && !(inputs.publish && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     outputs:
       version: ${{ steps.image.outputs.PLATFORM_CI_BUILD_VERSION }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:
@@ -289,7 +289,7 @@ jobs:
     # (вход dispatch-workflow): сам тег от GITHUB_TOKEN новых запусков не создаёт.
     needs: [library, arch-lint, proto]
     if: github.event_name != 'schedule' && !inputs.schedule-only && inputs.publish && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write

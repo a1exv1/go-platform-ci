@@ -766,12 +766,12 @@ tools:
 
 | Пресет | Для кого | Что делает |
 |---|---|---|
-| `default` | основа остальных | `config:recommended`, `:configMigration`, `minimumReleaseAge: 3 days`; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для манифеста инструментов (`toolset/manifest.yaml`) и дополнения потребителя (`.platform-tools.yaml`): пара «версия + хеш файла сумм выпуска» обновляется одним изменением, для `?ref=` в include Taskfile `ci` и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidy]` |
-| `library` | библиотеки | `default`, но `go.mod` не обновляется (минимальные версии зависимостей); исключение — PR об уязвимостях |
+| `default` | основа остальных | `config:recommended`, `:configMigration`, `semanticCommits: enabled` (заголовки `chore(deps): …` и в репозитории с короткой историей), `minimumReleaseAge: 3 days` — кроме пакетов `a1exv1/go-platform-*` (теги `ci`, компоненты GitLab, Go-модули платформы: без задержки); `ignorePaths` — как в `config:recommended`, но без `**/examples/**`: модуль `examples/` читается вместе с корнем; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для манифеста инструментов (`toolset/manifest.yaml`) и дополнения потребителя (`.platform-tools.yaml`): пара «версия + хеш файла сумм выпуска» обновляется одним изменением, для `?ref=` в include Taskfile `ci` (любой `Taskfile.yml`, в том числе `examples/Taskfile.yml`) и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidy]` |
+| `library` | библиотеки | `default`, но ни один `go.mod` (корень и `examples/`) не обновляется (минимальные версии зависимостей). Исключение — PR `[SECURITY]` об уязвимостях, для прямых и косвенных зависимостей: они принимаются; уязвимость поднимается в корне и в `examples/go.mod` одной веткой, `go mod tidy` выполняется в обоих модулях. Зависимость, которая есть только в `examples/go.mod`, обновляется так же, как зависимость корня: только при уязвимости |
 | `service` | сервисы | `default`, плюс все модули `github.com/a1exv1/go-platform-*` обновляются в сервисе одной группой `go-platform modules`, одним PR (ADR 0008 шаблона); набор версий проверяет CI сервиса |
 | `template` | шаблон сервисов | `default` без исключений |
 
-Политика Go: патчи — одной группой `go toolchain` (`separateMinorPatch: true`: без него Renovate кладёт патч в минорное обновление, и он выключается вместе с минором); минорные версии Renovate не предлагает (новую версию Go добавляют руками в матрицу N-1 и N); мажорные — только после подтверждения в Dependency Dashboard. Версию Task (`task-version` и `setup-task`) Renovate берёт из релизов `go-task/task` без префикса `v`. Actions закреплены полным SHA с тегом в комментарии, Renovate обновляет SHA и комментарий вместе.
+Политика Go: патчи — одной группой `go toolchain` (`separateMinorPatch: true`: без него Renovate кладёт патч в минорное обновление, и он выключается вместе с минором); минорные версии Renovate не предлагает (новую версию Go добавляют руками в матрицу N-1 и N); мажорные — только после подтверждения в Dependency Dashboard. Версию Task во входе `task-version` (`setup-task`) Renovate берёт из релизов `go-task/task` без префикса `v`; в компонентах GitLab `PLATFORM_CI_TASK_VERSION` хранит тег с `v` (по нему Renovate находит выпуск для пары с sha256 архива). Actions закреплены полным SHA с тегом в комментарии, Renovate обновляет SHA и комментарий вместе.
 
 Версия `ci` в вызовах workflow, в ссылках на компоненты GitLab, в `?ref=` Taskfile и в теге пресета поднимается одним PR (группа `go-platform-ci`), иначе `version-check` упадёт на расхождении. Пресеты читают также `templates/**` и `.gitlab-ci.yml` (версии Go, образ `docker`, пара версия + хеш архива Task). На GitLab Renovate запускается своим `renovate-runner` ([подключение](#остальные-файлы)).
 
@@ -828,13 +828,13 @@ tools:
 
 **Теги создаются только workflow `release`.** Ruleset не запрещает создавать теги `v*`: в репозитории личного аккаунта GitHub не даёт добавить GitHub Actions в список обхода, а запрет без обхода заблокировал бы и сам выпуск (ADR 0002). Тег, созданный руками, не проходит проверок — так не делать.
 
-Обязательные проверки для `main`. Имена задач вложенного вызова зависят от версий Go (`ci / test (go 1.27.5)`) и меняются при обновлении. Удобнее одна итоговая задача в `ci.yml` потребителя, как `ci-ok` в этом репозитории:
+Обязательные проверки для `main`. Имена задач вложенного вызова зависят от версий Go (`ci / test (go 1.27.5)`) и меняются при обновлении. Удобнее одна итоговая задача в `ci.yml` потребителя, как `ci-ok` в этом репозитории. Она идёт на метке без версии `ubuntu-slim`: ей не важна версия ОС, Renovate такую метку не обновляет, а версию раннера настоящих задач выбирает `ci` в переиспользуемых workflows.
 
 ```yaml
   ci-ok:
     if: always()
     needs: [ci]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     permissions: {}
     steps:
       - env:
