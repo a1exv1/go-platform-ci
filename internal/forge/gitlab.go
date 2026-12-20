@@ -24,9 +24,11 @@ type GitLab struct {
 	Client      *http.Client
 }
 
-// CIStatus — последний по номеру пайплайн на коммите sha в ветке ref; workflow не используется.
+// CIStatus — итог всех пайплайнов на коммите sha в ветке ref, как у GitHub: хотя бы один неуспешен —
+// StateFailure, иначе хотя бы один не завершён — StatePending, иначе StateSuccess; workflow не используется.
+// Повтор задач (Retry) остаётся в том же пайплайне; новый пайплайн после упавшего итог не исправит.
 func (g *GitLab) CIStatus(ctx context.Context, sha, ref, _ string) (Status, error) {
-	q := url.Values{"sha": {sha}, "ref": {ref}, "per_page": {"1"}, "order_by": {"id"}, "sort": {"desc"}}
+	q := url.Values{"sha": {sha}, "ref": {ref}, "per_page": {"100"}, "order_by": {"id"}, "sort": {"desc"}}
 	var resp []struct {
 		Status string `json:"status"`
 		WebURL string `json:"web_url"`
@@ -34,21 +36,21 @@ func (g *GitLab) CIStatus(ctx context.Context, sha, ref, _ string) (Status, erro
 	if err := g.do(ctx, http.MethodGet, g.projectPath()+"/pipelines?"+q.Encode(), nil, &resp); err != nil {
 		return Status{}, err
 	}
-	if len(resp) == 0 {
-		return Status{State: StateNone}, nil
+	states := make([]Status, 0, len(resp))
+	for _, p := range resp {
+		switch p.Status {
+		case "success":
+			states = append(states, Status{State: StateSuccess, URL: p.WebURL})
+		case "failed", "canceled", "skipped":
+			states = append(states, Status{State: StateFailure, URL: p.WebURL})
+		case "created", "waiting_for_resource", "preparing", "waiting_for_callback",
+			"pending", "running", "scheduled", "manual", "canceling":
+			states = append(states, Status{State: StatePending, URL: p.WebURL})
+		default:
+			return Status{}, fmt.Errorf("неизвестный статус пайплайна GitLab %q", p.Status)
+		}
 	}
-	p := resp[0]
-	switch p.Status {
-	case "success":
-		return Status{State: StateSuccess, URL: p.WebURL}, nil
-	case "failed", "canceled", "skipped":
-		return Status{State: StateFailure, URL: p.WebURL}, nil
-	case "created", "waiting_for_resource", "preparing", "waiting_for_callback",
-		"pending", "running", "scheduled", "manual", "canceling":
-		return Status{State: StatePending, URL: p.WebURL}, nil
-	default:
-		return Status{}, fmt.Errorf("неизвестный статус пайплайна GitLab %q", p.Status)
-	}
+	return combine(states), nil
 }
 
 // CreateRelease создаёт тег и релиз на коммите sha. Вложения не поддерживаются: с непустым assets —

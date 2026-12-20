@@ -326,6 +326,12 @@ func TestCIInstallPlatform(t *testing.T) {
 				if got != c.want {
 					t.Errorf(".bin/platform-ci = %q, ожидалось вложение %s", got, c.want)
 				}
+				// Успех виден в логе одной строкой, как у platform-ci tool.
+				line := fmt.Sprintf("ci-install: platform-ci %s — скачан и проверен %s", ciInstallTag,
+					strings.ReplaceAll(strings.TrimPrefix(c.want, "platform-ci_"), "_", "/"))
+				if !strings.Contains(out, line) {
+					t.Errorf("в выводе нет строки %q:\n%s", line, tail(out, 10))
+				}
 				return
 			}
 			line := fmt.Sprintf("ci-install: platform-ci@%s — go install (нет бинарника для %s/%s)",

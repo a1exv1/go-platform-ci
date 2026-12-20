@@ -8,6 +8,8 @@
 
 - Фикстура библиотеки с модулем `examples/` (`tests/go-library/examples`: свой `go.mod` с `replace ../` и свой `Taskfile.yml`) и задача `fixture-examples` в `ci.yml` — второй вызов `go-library.yml`, как у библиотек с примерами.
 - ADR 0007: находки потребителей v0.6.
+- Подкоманда `platform-ci tool shims --out <каталог>`: обёртки `<имя> → tool run <имя>` для инструментов манифеста (с дополнением).
+- `release-check --ci-wait` (по умолчанию 10m): незавершённые запуски `--ci-workflow` проверка ждёт, опрашивая статус каждые 20 с; 0 — без ожидания.
 
 ### Изменено
 
@@ -20,6 +22,15 @@
 - `tidy-check` при расхождении пишет «выполните `go mod tidy` в <каталог> и закоммитьте go.mod и go.sum» (каталог модуля от корня репозитория).
 - Workflows `ci` идут на `ubuntu-26.04` (было `ubuntu-24.04`); итоговая задача `ci-ok` — на `ubuntu-slim`, как в примере README для потребителей.
 - Node.js в `ci.yml` — 26.15.1 (было 24.24.0).
+- `generate-check`: инструменты манифеста доступны командам `go:generate` по имени (обёртки `tool shims` первыми в `PATH`), поэтому свежесть кода `buf generate` проверяется. Задача ставит `platform-ci` (`ci-install`). `.bin/` не считается новым файлом генерации.
+- `ci-install` после скачивания пишет `ci-install: platform-ci vX.Y.Z — скачан и проверен <os>/<arch>`.
+- `release-check`: статус CI — по всем запускам на коммите (раньше — по последнему). Хотя бы один неуспешный — отказ сразу; незавершённые — ожидание до `--ci-wait`, затем «дождитесь CI на <sha>: <url>». Проверка второго CI (GitLab) тоже учитывает все пайплайны на коммите и советует Retry в упавшем.
+- `release-check`: ошибка даты раздела CHANGELOG называет ожидаемую дату «сегодня по UTC», не по местному времени.
+
+### Изменено (ломающее)
+
+- Эталон golangci-lint: `run.build-tags: [integration]`. Файлы `//go:build integration` теперь линтуются, и в них возможны новые замечания.
+- Профиль золотого пути: forbidigo запрещает `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, `http.ListenAndServe`, `http.ListenAndServeTLS` (pprof из `net/http/pprof` регистрируется на `DefaultServeMux`). Нужны свои `*http.ServeMux` и `*http.Server`; осознанное использование — `//nolint:forbidigo // <причина>`.
 
 ### Исправлено
 
@@ -31,6 +42,9 @@
 - `httpserver`, `pg`: удалить из `renovate.json` локальный `customManagers` для `examples/Taskfile.yml`, иначе файл будет извлечён дважды (до v0.6.0 он не срабатывал: каталог `examples/` был исключён). После перехода проверить: в панели Renovate `examples/Taskfile.yml` указан ровно один раз.
 - `httpserver`, `pg` и другие библиотеки с `examples/`: PR Renovate на v0.6.0 строится ещё старым пресетом (`#v0.5.0`), который не читает `examples/`. Поднимите `?ref=` в `examples/Taskfile.yml` вручную в этом же PR, иначе `version-check` в `examples` упадёт. Следующие выпуски Renovate поднимет сам.
 - `httpserver`: строка `"semanticCommits": "enabled"` в `renovate.json` лишняя — это теперь умолчание пресета.
+- Исправить замечания линтера в `*_integration_test.go` и на `DefaultServeMux`, если они появились. `pg`: строка `run.build-tags: [integration]` в `.golangci.local.yml` лишняя (теперь в эталоне), её можно удалить.
+- `contextcheck` в конструкторе без контекста (`New` передаёт `context.Background()` в стороннюю библиотеку): `//nolint:contextcheck // <причина>`, исключения в эталоне нет (README, `.golangci.local.yml`).
+- `httpserver/examples`: генерация через `buf` проверяется, если запускается из `go:generate` (`//go:generate buf generate` в пакете модуля). Собственные задачи `generate-check` в `examples/Taskfile.yml` и пометку в ADR 0004 `httpserver` можно убрать.
 
 ## [0.5.0] - 2026-12-19
 

@@ -90,6 +90,7 @@ tasks:
           fi
           chmod +x "$tmp/$name"
           mv -f "$tmp/$name" .bin/platform-ci
+          echo "ci-install: platform-ci $ref — скачан и проверен $os/$arch" >&2
           exit 0
         fi
         echo "ci-install-service: platform-ci@$ref — go install ($reason)" >&2

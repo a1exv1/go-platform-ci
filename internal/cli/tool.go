@@ -139,6 +139,7 @@ func toolActions() []toolAction {
 		{"install", "[--version V] [<имя>…]", "поставить перечисленные или все", runToolInstall},
 		{"path", "<имя>", "поставить и напечатать путь к бинарнику", runToolPath},
 		{"list", "", "таблица инструментов манифеста", runToolList},
+		{"shims", "--out каталог", "обёртки «<имя> → tool run <имя>» (go generate)", runToolShims},
 	}
 }
 
@@ -341,5 +342,83 @@ func runToolList(_ context.Context, fs *flag.FlagSet, args []string, load func()
 	if err := w.Flush(); err != nil {
 		return toolFail(env, err)
 	}
+	return 0
+}
+
+// shimMarker — вторая строка обёртки tool shims: по ней устаревшие обёртки отличаются от чужих файлов.
+const shimMarker = "# platform-ci tool shims: обёртка инструмента манифеста, файл перезаписывается"
+
+// runToolShims пишет в каталог --out по обёртке на каждый инструмент манифеста (с дополнением):
+// `<имя> аргументы` запускает `platform-ci tool run <имя> -- аргументы` с абсолютными путями манифеста,
+// каталога инструментов и самого platform-ci. Каталог ставится первым в PATH, и команды go:generate
+// получают закреплённые версии; скачивание — при первом запуске обёртки, а не здесь. Обёртки
+// инструментов, которых больше нет в манифесте, удаляются; прочие файлы каталога не трогаются.
+// Печатает абсолютный путь каталога.
+func runToolShims(_ context.Context, fs *flag.FlagSet, args []string, load func() (*toolSet, error), env Env) int {
+	out := fs.String("out", "", "каталог обёрток")
+	names, ok := toolNames(fs, args, env)
+	if !ok {
+		return 2
+	}
+	if len(names) != 0 || *out == "" {
+		fmt.Fprintln(env.Stderr, "tool shims: укажите только --out каталог")
+		return 2
+	}
+	s, err := load()
+	if err != nil {
+		return toolFail(env, err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return toolFail(env, fmt.Errorf("путь platform-ci: %w", err))
+	}
+	overlay := fs.Lookup("overlay").Value.String()
+	paths := map[string]*string{"platform-ci": &self, "дополнения": &overlay, "обёрток": out}
+	for what, p := range paths {
+		abs, err := filepath.Abs(*p)
+		if err != nil {
+			return toolFail(env, configError{fmt.Errorf("каталог %s %s: %w", what, *p, err)})
+		}
+		*p = abs
+	}
+	dir := s.in.Dir
+	for _, p := range []string{self, overlay, dir, *out} {
+		if strings.ContainsRune(p, '\'') {
+			return toolFail(env, configError{fmt.Errorf("путь с апострофом (') не поддерживается в обёртке sh: %s", p)})
+		}
+	}
+	if err := os.MkdirAll(*out, 0o750); err != nil {
+		return toolFail(env, fmt.Errorf("каталог обёрток: %w", err))
+	}
+	want := map[string]bool{}
+	for _, t := range s.tools {
+		want[t.Name] = true
+		body := "#!/bin/sh\n" + shimMarker + "\n" +
+			"exec '" + self + "' tool run --overlay '" + overlay + "' --dir '" + dir + "' '" + t.Name + "' -- \"$@\"\n"
+		p := filepath.Join(*out, t.Name)
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil { //nolint:gosec // обёртка должна быть исполняемой
+			return toolFail(env, fmt.Errorf("обёртка %s: %w", t.Name, err))
+		}
+		if err := os.Chmod(p, 0o755); err != nil { //nolint:gosec // существующий файл: WriteFile права не меняет
+			return toolFail(env, fmt.Errorf("обёртка %s: %w", t.Name, err))
+		}
+	}
+	entries, err := os.ReadDir(*out)
+	if err != nil {
+		return toolFail(env, fmt.Errorf("каталог обёрток: %w", err))
+	}
+	for _, e := range entries {
+		if want[e.Name()] || e.IsDir() {
+			continue
+		}
+		p := filepath.Join(*out, e.Name())
+		b, err := os.ReadFile(p) //nolint:gosec // файл каталога обёрток
+		if err == nil && strings.HasPrefix(string(b), "#!/bin/sh\n"+shimMarker+"\n") {
+			if err := os.Remove(p); err != nil {
+				return toolFail(env, fmt.Errorf("устаревшая обёртка %s: %w", e.Name(), err))
+			}
+		}
+	}
+	fmt.Fprintln(env.Stdout, *out)
 	return 0
 }

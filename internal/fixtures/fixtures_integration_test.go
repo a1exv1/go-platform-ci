@@ -207,6 +207,20 @@ func TestFixtureLibrary(t *testing.T) {
 			t.Fatalf("нет подсказки с каталогом examples:\n%s", out)
 		}
 	})
+	// go:generate запускает инструмент манифеста по имени (как buf generate в examples/ httpserver):
+	// generate-check кладёт обёртки tool shims первыми в PATH, версия — закреплённая в манифесте.
+	t.Run("generate-check: go:generate вызывает инструмент манифеста по имени", func(t *testing.T) {
+		c := makeCopy(t, "go-library")
+		writeFile(t, filepath.Join(c, "greet", "tools.go"),
+			"package greet\n\n//go:generate sh -c \"gotestsum --version > gotestsum.version\"\n")
+		writeFile(t, filepath.Join(c, ".gitignore"), "gotestsum.version\n")
+		gitCommit(t, c, "go:generate с инструментом")
+		out, err := task(t, c, "generate-check")
+		expect(t, true, out, err)
+		if v := readFile(t, filepath.Join(c, "greet", "gotestsum.version")); !strings.Contains(v, "1.13.0") {
+			t.Fatalf("gotestsum --version: %q, ожидалась версия манифеста 1.13.0", v)
+		}
+	})
 	t.Run("generate-check падает на испорченном файле", func(t *testing.T) {
 		c := makeCopy(t, "go-library")
 		p := filepath.Join(c, "greet", "greet_gen.go")
@@ -247,6 +261,16 @@ func TestFixtureLibrary(t *testing.T) {
 	t.Run("lint без сети после установки (GOPROXY=off)", func(t *testing.T) {
 		out, err := run(t, fixture, []string{"GOPROXY=off"}, "task", "-d", fixture, "lint")
 		expect(t, true, out, err)
+	})
+	t.Run("lint видит файлы с тегом integration (build-tags эталона)", func(t *testing.T) {
+		c := makeCopy(t, "go-library")
+		writeFile(t, filepath.Join(c, "greet", "seed_integration_test.go"),
+			"//go:build integration\n\npackage greet_test\n\nimport \"math/rand\"\n\nvar _ = rand.Int\n")
+		out, err := task(t, c, "lint")
+		expect(t, false, out, err)
+		if !strings.Contains(out, "seed_integration_test.go") || !strings.Contains(out, "depguard") {
+			t.Fatalf("нет находки depguard в seed_integration_test.go:\n%s", tail(out, 20))
+		}
 	})
 	t.Run("lint падает на net/http в greet (depguard)", func(t *testing.T) {
 		c := makeCopy(t, "go-library")
@@ -414,6 +438,59 @@ func TestFixtureService(t *testing.T) {
 		cfg := readFile(t, filepath.Join(c, ".golangci.yml"))
 		if rules := depguardRules(cfg); hasAll(rules, "hygiene") || hasAll(rules, "golden-grpc") || !hasAll(rules, "golden-di") {
 			t.Fatalf("правила: %v", rules)
+		}
+	})
+	t.Run("service: forbidigo — свой ServeMux, srv.ListenAndServe и httptest разрешены", func(t *testing.T) {
+		c := makeCopy(t, "go-service")
+		writeFile(t, filepath.Join(c, "internal", "app", "serve.go"), `package app
+
+import (
+	"net/http"
+	"time"
+)
+
+// Serve — сервер на своём *http.ServeMux: forbidigo профиля золотого пути его не трогает.
+func Serve(addr string) error {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: time.Second}
+	return srv.ListenAndServe() //nolint:wrapcheck // фикстура
+}
+`)
+		writeFile(t, filepath.Join(c, "internal", "app", "serve_test.go"), `package app
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestServeHTTPTest(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	defer ts.Close()
+	if ts.URL == "" {
+		t.Fatal("нет адреса")
+	}
+}
+`)
+		out, err := task(t, c, "lint")
+		expect(t, true, out, err)
+	})
+	t.Run("service: forbidigo — http.HandleFunc (DefaultServeMux) запрещён", func(t *testing.T) {
+		c := makeCopy(t, "go-service")
+		writeFile(t, filepath.Join(c, "internal", "app", "register.go"), `package app
+
+import "net/http"
+
+// Register регистрирует обработчик на глобальном DefaultServeMux.
+func Register() {
+	http.HandleFunc("/x", func(http.ResponseWriter, *http.Request) {})
+}
+`)
+		out, err := task(t, c, "lint")
+		expect(t, false, out, err)
+		if !strings.Contains(out, "internal/app/register.go:7") || !strings.Contains(out, "forbidigo") {
+			t.Fatalf("нет находки forbidigo:\n%s", tail(out, 20))
 		}
 	})
 	t.Run("service: arch-lint падает, если domain импортирует app", func(t *testing.T) {

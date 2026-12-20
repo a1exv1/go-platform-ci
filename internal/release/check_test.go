@@ -47,11 +47,11 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name: "нет раздела", version: "v0.2.0", changelog: edit(valid, `(?m)^## \[0\.2\.0\].*\n`, ""), tags: []string{"v0.1.0"},
-			want: []string{"## [0.2.0] - " + today},
+			want: []string{"## [0.2.0] - " + today, "сегодня по UTC: " + today},
 		},
 		{
 			name: "дата не сегодняшняя", version: "v0.2.0", changelog: edit(valid, `(?m)^## \[0\.2\.0\] - 2026-12-18$`, "## [0.2.0] - 2026-12-17"),
-			tags: []string{"v0.1.0"}, want: []string{"2026-12-17", today},
+			tags: []string{"v0.1.0"}, want: []string{"2026-12-17", today, "сегодня по UTC: " + today, "не по местному времени"},
 		},
 		{
 			name: "раздел без даты", version: "v0.2.0", changelog: edit(valid, `(?m)^## \[0\.2\.0\] - 2026-12-18$`, "## [0.2.0]"),

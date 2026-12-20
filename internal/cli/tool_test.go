@@ -409,3 +409,72 @@ func TestToolInstallDedupe(t *testing.T) {
 		t.Fatalf("код %d %q", code, stderr)
 	}
 }
+
+// shims: обёртка на каждый инструмент манифеста (с дополнением) — запуск через tool run с абсолютными
+// путями манифеста и каталога, без скачивания; устаревшая обёртка удаляется, чужой файл — нет.
+func TestToolShims(t *testing.T) {
+	// Абсолютные пути строятся от рабочего каталога: на macOS TempDir — ссылка /var → /private/var.
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, work)
+	f := newFakeTools(t, false)
+	out := filepath.Join(work, ".bin", "tool-shims")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := "#!/bin/sh\n" + shimMarker + "\nexec true\n"
+	if err := os.WriteFile(filepath.Join(out, "removed-tool"), []byte(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "mine"), []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := run(t, nil, "tool", "shims", "--out", ".bin/tool-shims")
+	if code != 0 {
+		t.Fatalf("код %d: %s", code, stderr)
+	}
+	if f.requests() != 0 {
+		t.Fatalf("shims скачивает: %d запросов", f.requests())
+	}
+	if strings.TrimSpace(stdout) != out {
+		t.Fatalf("stdout %q, ожидался абсолютный каталог %s", stdout, out)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(work, ".platform-tools.yaml")
+	dir := filepath.Join(work, ".bin", "tools")
+	tools, _ := toolset.Load(".platform-tools.yaml")
+	for _, tl := range tools {
+		p := filepath.Join(out, tl.Name)
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("%s: %v", tl.Name, err)
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("%s: обёртка не исполняемая", tl.Name)
+		}
+		b, _ := os.ReadFile(p)
+		want := "exec '" + self + "' tool run --overlay '" + overlay + "' --dir '" + dir + "' '" + tl.Name + "' -- \"$@\"\n"
+		if !strings.HasPrefix(string(b), "#!/bin/sh\n"+shimMarker+"\n") || !strings.HasSuffix(string(b), want) {
+			t.Errorf("%s: содержимое\n%s\nожидался хвост\n%s", tl.Name, b, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(out, "removed-tool")); !os.IsNotExist(err) {
+		t.Errorf("устаревшая обёртка не удалена: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "mine")); err != nil {
+		t.Errorf("чужой файл удалён: %v", err)
+	}
+	// Без --out — ошибка аргументов.
+	if code, _, _ := run(t, nil, "tool", "shims"); code != 2 {
+		t.Fatalf("без --out: код %d", code)
+	}
+	// Апостроф в пути не экранируется в sh — отказ, а не сломанная обёртка.
+	if code, _, stderr := run(t, nil, "tool", "shims", "--out", filepath.Join(t.TempDir(), "it's")); code != 2 || !strings.Contains(stderr, "'") {
+		t.Fatalf("апостроф: код %d %q", code, stderr)
+	}
+}

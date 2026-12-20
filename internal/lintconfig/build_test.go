@@ -230,3 +230,56 @@ func TestConfigVerify(t *testing.T) {
 		}
 	}
 }
+
+// Файлы с //go:build integration (интеграционные тесты платформы) линтуются: тег — в эталоне.
+func TestBuildIntegrationTag(t *testing.T) {
+	out, _, err := build(t, "", "example.com/svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Run struct {
+			BuildTags []string `yaml:"build-tags"`
+		}
+	}
+	if err := yaml.Unmarshal(out, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.Run.BuildTags, []string{"integration"}) {
+		t.Fatalf("run.build-tags = %v, ожидалось [integration]", cfg.Run.BuildTags)
+	}
+}
+
+// Профиль золотого пути: forbidigo запрещает глобальный http.DefaultServeMux и функции, которые на него
+// опираются (net/http/pprof регистрирует на нём pprof в init).
+func TestBuildForbidDefaultServeMux(t *testing.T) {
+	out, _, err := build(t, "", "example.com/svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Linters struct {
+			Enable   []string
+			Settings struct {
+				Forbidigo struct {
+					AnalyzeTypes bool `yaml:"analyze-types"`
+					Forbid       []struct {
+						Pattern, Pkg, Msg string
+					}
+				}
+			}
+		}
+	}
+	if err := yaml.Unmarshal(out, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Linters.Settings.Forbidigo
+	if !slices.Contains(cfg.Linters.Enable, "forbidigo") || !f.AnalyzeTypes || len(f.Forbid) != 1 {
+		t.Fatalf("forbidigo: enable=%v settings=%+v", cfg.Linters.Enable, f)
+	}
+	r := f.Forbid[0]
+	if r.Pattern != `^http\.(DefaultServeMux|Handle|HandleFunc|ListenAndServe|ListenAndServeTLS)$` || r.Pkg != `^net/http$` ||
+		!strings.Contains(r.Msg, "pprof") {
+		t.Fatalf("правило forbidigo: %+v", r)
+	}
+}

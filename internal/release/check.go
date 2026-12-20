@@ -55,9 +55,9 @@ func Check(o CheckOptions) ([]string, error) {
 	want := "## [" + x + "] - " + o.Today
 	switch {
 	case header == "":
-		problems = append(problems, fmt.Sprintf("в CHANGELOG нет раздела «%s»", want))
+		problems = append(problems, fmt.Sprintf("в CHANGELOG нет раздела «%s» (дата выпуска — сегодня по UTC: %s)", want, o.Today))
 	case strings.TrimRight(header, " \t") != want:
-		problems = append(problems, fmt.Sprintf("заголовок раздела «%s», ожидался «%s» (дата выпуска, UTC)", header, want))
+		problems = append(problems, fmt.Sprintf("заголовок раздела «%s», ожидался «%s»: дата выпуска — сегодня по UTC: %s, не по местному времени", header, want, o.Today))
 	default:
 		if body, _ := Notes(o.Changelog, o.Version); body == "" {
 			problems = append(problems, fmt.Sprintf("раздел «%s» пуст: опишите изменения версии", want))

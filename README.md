@@ -52,7 +52,7 @@ jobs:
       security-events: write # SARIF golangci-lint в code scanning
 ```
 
-Файл называется `ci.yml` и запускается по `push` в `main`: `release.yml` проверяет именно его последний запуск на коммите (имя меняется входом `ci-workflow`).
+Файл называется `ci.yml` и запускается по `push` в `main`: `release.yml` проверяет именно его запуски на коммите (имя меняется входом `ci-workflow`).
 
 ### `.github/workflows/release.yml`
 
@@ -130,7 +130,13 @@ linters:
 | `golden-grpc` | профиль | `google.golang.org/grpc`, `go.opentelemetry.io/contrib/exporters/autoexport`, gRPC-экспортёры OTLP (`otlptracegrpc`, `otlpmetricgrpc`, `otlploggrpc`) |
 | `golden-logging` | профиль | `go.uber.org/zap`, `github.com/sirupsen/logrus`, `github.com/rs/zerolog` |
 
-Остальное в эталоне (набор линтеров, исключения, форматтеры) — гигиена без выключателя. Проект вне платформы отключает правило значением `null`:
+Остальное в эталоне (набор линтеров, исключения, форматтеры) — гигиена без выключателя. Сюда входят:
+
+- `run.build-tags: [integration]`: файлы `*_integration_test.go` (`//go:build integration`) линтуются так же, как остальные. Строка `build-tags` в `.golangci.local.yml` для этого больше не нужна.
+- forbidigo профиля золотого пути запрещает `http.DefaultServeMux`, `http.Handle`, `http.HandleFunc`, `http.ListenAndServe` и `http.ListenAndServeTLS`. `net/http/pprof` в `init` регистрирует pprof на `DefaultServeMux`, и сервер на нём публикует pprof наружу. forbidigo сверяет идентификаторы, а не аргументы, поэтому функции запрещены целиком, даже с обработчиком не `nil`. Методы своих `*http.ServeMux` и `*http.Server` (`mux.HandleFunc`, `srv.ListenAndServe`) и `httptest` не задеты. `null` это правило не отключает; осознанное использование — `//nolint:forbidigo // <причина>`.
+- contextcheck видит только вызывающих внутри репозитория. Конструктор без `context.Context` (`New`), который передаёт `context.Background()` в стороннюю библиотеку, получает замечание. Исключения в эталоне нет: исключение по имени функции скрыло бы настоящие пропуски контекста у всех потребителей. Пишите явно, с причиной (nolintlint её требует): `//nolint:contextcheck // конструктор без контекста: пул создаётся до запуска, отмена — Close`.
+
+Проект вне платформы отключает правило depguard значением `null`:
 
 ```yaml
 linters:
@@ -528,7 +534,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `image` | сборка образа ko: версия, репозиторий, метки OCI, `image.env` |
 | `registry-login` | вход во встроенный реестр GitLab через `ko login`: `CI_REGISTRY`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`; пароль только через stdin, из вывода вычищается |
 | `proto-breaking` | `buf breaking` против целевой ветки PR/MR (вне CI — локальной ветки) |
-| `tool` | инструменты из манифеста: `run`, `install`, `path`, `list` ([Инструменты и `platform-ci`](#инструменты-и-platform-ci)) |
+| `tool` | инструменты из манифеста: `run`, `install`, `path`, `list`, `shims` ([Инструменты и `platform-ci`](#инструменты-и-platform-ci)) |
 | `env` | окружение CI строками `KEY=value` |
 | `version` | версия `platform-ci` |
 
@@ -563,7 +569,10 @@ testcontainers запускает служебный контейнер ryuk, к
 .bin/platform-ci tool install                    # предзагрузка всех бинарников (или перечисленных)
 .bin/platform-ci tool path golangci-lint         # поставить и напечатать путь
 .bin/platform-ci tool run gotestsum -- --version # поставить и запустить вместо себя (код выхода и сигналы — инструмента)
+.bin/platform-ci tool shims --out .bin/tool-shims # обёртки «<имя> → tool run <имя>» для PATH (generate-check)
 ```
+
+`tool shims` ничего не скачивает: обёртка вызывает `tool run` с абсолютными путями манифеста, дополнения и каталога, и инструмент ставится при первом вызове. Обёртки инструментов, которых больше нет в манифесте, удаляются, другие файлы каталога не трогаются. `ci-install` после скачивания пишет строку `ci-install: platform-ci vX.Y.Z — скачан и проверен <os>/<arch>`, как `tool` для инструментов.
 
 Коды выхода: 0 — успех (`run` — код инструмента), 1 — скачивание не удалось, хеш не совпал, вложения нет в файле сумм, `path` для инструмента только из исходников, 2 — неверные аргументы, неизвестный инструмент, ошибка манифеста или дополнения. Если github.com недоступен, ошибка называет файл, адрес и ответ сервера.
 
@@ -598,7 +607,7 @@ tools:
 | `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` (`platform-ci lint-config`, без сети) |
 | `ci-install` | ставит `platform-ci` в `./.bin`: при удалённом include и `?ref=` вида `vX.Y.Z` — бинарник из выпуска `ci` того же тега (`checksums.txt` и `platform-ci_<os>_<arch>`, сверка sha256; любой сбой — ошибка, `go install` не вызывается); ссылка не тег или платформа вне `linux`/`darwin` × `amd64`/`arm64` — `go install` с записью в логе; при локальном include — `go build` из рабочей копии; один раз за запуск `task`, запись атомарная |
 | `version-check` | `platform-ci version-check`: версия вызванного адаптера CI = `?ref=` include общих Taskfile; переменные `WORKFLOW_REF`, `WORKFLOW_SHA` (обязательны), `ALLOWED_REPOS` (по умолчанию `CI_REPOS` — адреса `ci` на GitHub и в зеркале GitLab) |
-| `release-check` | `platform-ci release-check`: ветка `BRANCH` на сервере не ушла вперёд, CHANGELOG, теги (`git ls-remote`), последний запуск `CI_WORKFLOW` на коммите успешен, модуль в `proxy.golang.org` по SHA; переменные `VERSION` (обязательна), `BRANCH` (`main`), `CI_WORKFLOW` (пусто — без проверки CI), `SHA`, `REPO_URL`, `TAGS_FILE`, `RELEASE_PROXY_CHECK` |
+| `release-check` | `platform-ci release-check`: ветка `BRANCH` на сервере не ушла вперёд, CHANGELOG, теги (`git ls-remote`), все запуски `CI_WORKFLOW` на коммите успешны (незавершённые ждёт до 10 минут), модуль в `proxy.golang.org` по SHA; переменные `VERSION` (обязательна), `BRANCH` (`main`), `CI_WORKFLOW` (пусто — без проверки CI), `SHA`, `REPO_URL`, `TAGS_FILE`, `RELEASE_PROXY_CHECK` |
 | `release-publish` | `platform-ci release-publish`: тег и релиз на хостинге, `.ci-out/summary/release.md`; переменные `VERSION` (обязательна), `DRY_RUN`, `SHA`, `REPO_URL`, `SECOND_CI_SKIPPED`, `ASSETS_DIR` |
 | `release-notes` | `platform-ci release-notes`: текст раздела версии из `CHANGELOG.md` в stdout; переменная `VERSION` |
 | `test` | юнит-тесты с `-race` через gotestsum (`platform-ci tool run`): `.ci-out/junit.xml`, `coverage.out`, `coverage.xml`, `summary/test.md` и строка `total:`; отчёт пишется и при падении тестов, код выхода тестов сохраняется |
@@ -606,8 +615,8 @@ tools:
 | `cover` | покрытие по функциям (нужен `.ci-out/coverage.out` от `test`) |
 | `vuln` | govulncheck (из исходников, `go run`) по модулю (и по `tools/go.mod`, если есть); код 3 при находке |
 | `tidy` | `go mod tidy` (и в `tools/`, если есть) |
-| `tidy-check` | `go mod tidy -diff`: падает, если tidy что-то меняет |
-| `generate-check` | `go generate ./...`, затем падает, если изменились отслеживаемые файлы или появились новые |
+| `tidy-check` | `go mod tidy -diff`: падает, если tidy что-то меняет, с подсказкой «выполните `go mod tidy` в <каталог> и закоммитьте go.mod и go.sum» (каталог модуля от корня репозитория) |
+| `generate-check` | `go generate ./...`, затем падает, если изменились отслеживаемые файлы или появились новые. Инструменты манифеста доступны командам `go:generate` по имени (`//go:generate buf generate`): обёртки `platform-ci tool shims` в `.bin/tool-shims` стоят первыми в `PATH`, версия — из манифеста и `.platform-tools.yaml`, скачивание — при первом вызове |
 | `deps-outdated` | какие зависимости можно обновить (`go list -m -u all`) |
 | `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go` — и пишет `.ci-out/integration.env`; код всегда 0 |
 
@@ -726,7 +735,7 @@ tools:
 | Вход | Тип | По умолчанию | Назначение |
 |---|---|---|---|
 | `version` | string | обязателен | версия выпуска `vX.Y.Z` |
-| `ci-workflow` | string | `ci.yml` | файл workflow CI, чей последний запуск по push в `main` на коммите должен быть успешным |
+| `ci-workflow` | string | `ci.yml` | файл workflow CI, все запуски которого по push в `main` на коммите должны быть успешными (незавершённые `release-check` ждёт до 10 минут) |
 | `environment` | string | `release` | окружение задачи `publish` |
 | `dispatch-workflow` | string | `""` | файл workflow (с `on: workflow_dispatch`), который запускается на новом теге, например `ci.yml` у сервиса; пусто — не запускать |
 | `proxy-check` | boolean | `true` | до создания тега `proxy.golang.org` должен отдать модуль по SHA коммита; `false` — для приватных репозиториев |
@@ -783,7 +792,7 @@ tools:
 
 ### Порядок
 
-1. В PR в `main` добавить в `CHANGELOG.md` раздел `## [X.Y.Z] - YYYY-MM-DD` (дата выпуска по UTC) и обновить ссылки внизу:
+1. В PR в `main` добавить в `CHANGELOG.md` раздел `## [X.Y.Z] - YYYY-MM-DD` и обновить ссылки внизу. Дата — день запуска выпуска **по UTC**, а не по местному времени: вечером по Москве (UTC+3) после 21:00 UTC уже наступил следующий день, а утром до 03:00 — ещё предыдущий. Ошибка `release-check` называет ожидаемую дату.
 
    ```markdown
    [Unreleased]: https://github.com/<owner>/<repo>/compare/vX.Y.Z...HEAD
@@ -793,7 +802,7 @@ tools:
    Для первого выпуска — `[X.Y.Z]: https://github.com/<owner>/<repo>/releases/tag/vX.Y.Z`.
 
    Текст релиза — раздел до следующего заголовка `## ` или до первой строки-определения ссылки `[x]: …`, что встретится раньше. Такая строка внутри раздела обрежет текст релиза: ссылки в разделе пишите встроенными, `[текст](url)`.
-2. Слить PR и дождаться зелёного `ci.yml` на коммите в `main`.
+2. Слить PR. Дожидаться `ci.yml` на коммите в `main` не обязательно: `release-check` ждёт незавершённые запуски до 10 минут (`--ci-wait`, опрос каждые 20 с). Упавший запуск — отказ сразу; если время вышло, ошибка называет коммит и адрес запуска: «дождитесь CI на <sha>: <url>».
 3. Запустить выпуск на ветке `main`:
 
    ```sh
@@ -805,7 +814,7 @@ tools:
 - формат `vX.Y.Z`, тега ещё нет, версия больше наибольшего существующего тега;
 - в CHANGELOG есть непустой раздел с датой запуска (UTC) и ссылки `[X.Y.Z]` и `[Unreleased]`;
 - `proxy.golang.org` отдаёт модуль по SHA проверяемого коммита (`go mod download` с проверкой по `sum.golang.org`): тег модуля, который прокси не примет, потребители скачать не смогут, а заменить тег нельзя. Модуль под `GOPRIVATE`, `GONOPROXY` или `GONOSUMDB` (из окружения или `go env -w`) не проверяется и вовне не запрашивается; приватному репозиторию — вход `proxy-check: false`. Частая причина отказа — в корневом модуле нет Go-кода (ADR 0003);
-- последний запуск `ci.yml` по push в `main` на этом коммите завершён успешно.
+- все запуски `ci.yml` по push в `main` на этом коммите завершены успешно (после слияния их бывает несколько; повтор упавших задач — тот же запуск).
 
 Ссылки в CHANGELOG принимаются в формах GitHub (`/compare/`, `/releases/tag/`) и GitLab (`/-/compare/`, `/-/releases/`, `/-/tags/`).
 
