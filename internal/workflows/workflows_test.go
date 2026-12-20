@@ -587,7 +587,8 @@ func TestRunnerLabels(t *testing.T) {
 	}
 }
 
-// goPrivateEnv — env приватных модулей на уровне workflow (go-library.yml, go-service.yml, release.yml):
+// goPrivateEnv — env приватных модулей на уровне workflow (go-library.yml, go-service.yml; в release.yml —
+// GOPRIVATE на уровне workflow, остальное — у шага assets-task):
 // значения дословно. Токен — только в PLATFORM_CI_GO_PRIVATE_TOKEN, git получает его от помощника учётных
 // данных, привязанного к серверу хостинга.
 var goPrivateEnv = map[string]string{
@@ -605,10 +606,39 @@ const goPrivateHelper = `!f() { test "$1" = get || exit 0; echo username=x-acces
 // передаёт вход и секрет вложенному go-library.
 func TestGoPrivateEnv(t *testing.T) {
 	all := load(t)
-	for _, f := range []string{"go-library.yml", "go-service.yml", "release.yml"} {
+	for _, f := range []string{"go-library.yml", "go-service.yml"} {
 		for k, want := range goPrivateEnv {
 			if got := fmt.Sprint(all[f].Env[k]); got != want {
 				t.Errorf("%s: env %s = %q, ожидалось %q", f, k, got, want)
+			}
+		}
+	}
+	// release.yml: GOPRIVATE — всему workflow, токен — только шагу assets-task (в задаче publish есть
+	// токен с правом записи, остальным шагам модули не нужны).
+	rel := all["release.yml"]
+	if got := fmt.Sprint(rel.Env["GOPRIVATE"]); got != goPrivateEnv["GOPRIVATE"] {
+		t.Errorf("release.yml: env GOPRIVATE = %q", got)
+	}
+	for name, j := range rel.Jobs {
+		for k := range goPrivateEnv {
+			if k == "GOPRIVATE" {
+				continue
+			}
+			if _, ok := rel.Env[k]; ok {
+				t.Errorf("release.yml: %s в env workflow", k)
+			}
+			if _, ok := j.Env[k]; ok {
+				t.Errorf("release.yml: %s в env задачи %s", k, name)
+			}
+			for _, st := range j.Steps {
+				_, ok := st.Env[k]
+				assets := strings.Contains(st.Run, `"$ASSETS_TASK"`)
+				if ok != assets {
+					t.Errorf("release.yml: задача %s, шаг %q: %s в env — %v", name, st.Name, k, ok)
+				}
+				if assets && fmt.Sprint(st.Env[k]) != goPrivateEnv[k] {
+					t.Errorf("release.yml: шаг assets-task: %s = %q", k, st.Env[k])
+				}
 			}
 		}
 	}

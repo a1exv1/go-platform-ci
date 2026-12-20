@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/a1exv1/go-platform-ci/internal/cienv"
@@ -132,10 +133,17 @@ func Auth(e cienv.Env, getenv func(string) string, repoURL string) []string {
 		return nil
 	}
 	cred := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+	// Пары GIT_CONFIG_* окружения (например, помощник учётных данных приватных модулей из адаптера)
+	// сохраняются: своя пара дописывается следующим номером.
+	n, err := strconv.Atoi(getenv("GIT_CONFIG_COUNT"))
+	if err != nil || n < 0 {
+		n = 0
+	}
+	i := strconv.Itoa(n)
 	return []string{
-		"GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=http." + u.Scheme + "://" + u.Host + "/.extraheader",
-		"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic " + cred,
+		"GIT_CONFIG_COUNT=" + strconv.Itoa(n+1),
+		"GIT_CONFIG_KEY_" + i + "=http." + u.Scheme + "://" + u.Host + "/.extraheader",
+		"GIT_CONFIG_VALUE_" + i + "=AUTHORIZATION: basic " + cred,
 	}
 }
 

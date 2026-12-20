@@ -106,3 +106,18 @@ func TestTokenNotInArgs(t *testing.T) {
 		}
 	}
 }
+
+// Пары GIT_CONFIG_* окружения (помощник учётных данных из адаптера) не затираются: своя пара — следующим номером.
+func TestAuthKeepsEnvGitConfig(t *testing.T) {
+	gh := cienv.Env{Host: "github", ServerURL: "https://github.com"}
+	env := map[string]string{"GITHUB_TOKEN": "secret-token", "GIT_CONFIG_COUNT": "1"}
+	got := Auth(gh, func(k string) string { return env[k] }, "https://github.com/o/r.git")
+	if len(got) != 3 || got[0] != "GIT_CONFIG_COUNT=2" || got[1] != "GIT_CONFIG_KEY_1=http.https://github.com/.extraheader" ||
+		!strings.HasPrefix(got[2], "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic ") {
+		t.Fatalf("%q", got)
+	}
+	env["GIT_CONFIG_COUNT"] = "мусор"
+	if got := Auth(gh, func(k string) string { return env[k] }, "https://github.com/o/r.git"); got[0] != "GIT_CONFIG_COUNT=1" {
+		t.Fatalf("%q", got)
+	}
+}
