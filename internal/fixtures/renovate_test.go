@@ -289,7 +289,9 @@ func TestRenovatePresets(t *testing.T) {
 		{"мажоры всех зависимостей — через Dependency Dashboard", any(def, func(r rule) bool {
 			return r.MatchDatasources == nil && r.MatchPackageNames == nil && eq(r.MatchUpdateTypes, "major") && isTrue(r.DependencyDashboardApprove)
 		}) > 0},
-		{"postUpdateOptions содержит gomodTidy", strings.Contains(strings.Join(def.PostUpdateOptions, ","), "gomodTidy")},
+		// gomodTidyAll (подразумевает gomodTidy) прибирает и модули с локальным replace на обновлённый (examples/):
+		// без него PR бота оставляет examples/go.sum старым (ADR 0010). С gomodMassage несовместим (документация renovate).
+		{"postUpdateOptions: [gomodTidyAll]", strings.Join(def.PostUpdateOptions, ",") == "gomodTidyAll"},
 		{"semanticCommits: enabled (в репозитории с короткой историей auto даёт «Update dependency …»)", def.SemanticCommits == "enabled"},
 		{"go-task/task: версия из тега без префикса v (extractVersion) только для github-releases", any(def, func(r rule) bool {
 			return eq(r.MatchPackageNames, "go-task/task") && eq(r.MatchDatasources, "github-releases") && r.ExtractVersion == `^v(?<version>\d+\.\d+\.\d+)$`
@@ -581,15 +583,83 @@ func TestRenovateIgnorePathsInSync(t *testing.T) {
 	if strings.Join(def.IgnorePaths, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ignorePaths пресета:\n%v\nожидалось (renovate %s без **/examples/**):\n%v", def.IgnorePaths, renovateVersion(t), want)
 	}
-	// renovate.json самого ci заменяет список пресета (массив не сливается): тот же список плюс testdata.
+	// renovate.json самого ci заменяет список пресета (массив не сливается): тот же список без **/tests/**
+	// (фикстуры читаются ради PR об уязвимостях, обычные обновления в них выключены правилом) плюс testdata.
 	var own struct {
 		IgnorePaths []string `json:"ignorePaths"`
 	}
 	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate.json"))), &own); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(own.IgnorePaths, "\n") != strings.Join(append(want, "**/testdata/**"), "\n") {
-		t.Errorf("renovate.json: ignorePaths %v, ожидался список пресета и **/testdata/**", own.IgnorePaths)
+	ownWant := slices.DeleteFunc(slices.Clone(want), func(p string) bool { return p == "**/tests/**" })
+	if len(ownWant) != len(want)-1 {
+		t.Fatalf("в списке renovate %s нет **/tests/**: пересмотрите renovate.json ci", renovateVersion(t))
+	}
+	if strings.Join(own.IgnorePaths, "\n") != strings.Join(append(ownWant, "**/testdata/**"), "\n") {
+		t.Errorf("renovate.json: ignorePaths %v, ожидался список пресета без **/tests/** и с **/testdata/**", own.IgnorePaths)
+	}
+}
+
+// TestRenovateOwnFixtures: renovate.json самого ci и фикстуры tests/. Обычное обновление в tests/**/go.mod не
+// предлагается (правило enabled: false), уязвимость в нём поднимается веткой vulnerability, а корень обновляется
+// как обычно. Уязвимость — из OSV (x/crypto v0.58.0, GO-2026-5932, прямая зависимость): на платформе local
+// оповещений GitHub нет, поэтому osvVulnerabilityAlerts включается только в этом тесте. Ветку уязвимости поверх
+// enabled: false даёт vulnerabilityAlerts.enabled: true в renovate.json: без него зависимость остаётся выключенной
+// (проверено: тест падает). Оповещения Dependabot
+// по tests/**/go.mod дают такое же правило уязвимости поверх enabled: false — подтверждается первым настоящим
+// оповещением (ADR 0010).
+func TestRenovateOwnFixtures(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	var def, own map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate", "default.json"))), &def); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate.json"))), &own); err != nil {
+		t.Fatal(err)
+	}
+	if ext, _ := own["extends"].([]any); len(ext) != 1 || ext[0] != "local>a1exv1/go-platform-ci//renovate/default" {
+		t.Fatalf("renovate.json: extends %v, ожидался пресет default с основной ветки", own["extends"])
+	}
+	// local> на платформе local не разрешается: пресет вставляется, как при extends (правила default — первыми).
+	for k, v := range own {
+		switch k {
+		case "extends", "$schema", "description":
+		case "packageRules":
+			def[k] = append(def[k].([]any), v.([]any)...)
+		default:
+			def[k] = v
+		}
+	}
+	def["osvVulnerabilityAlerts"] = true
+	b, err := json.MarshalIndent(def, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "renovate.json"), string(b)+"\n")
+	reqs := "\tgithub.com/google/uuid v1.5.0\n\tgolang.org/x/crypto v0.58.0\n"
+	writeFile(t, filepath.Join(repo, "go.mod"), "module example.com/ci\n\ngo 1.26\n\nrequire github.com/google/uuid v1.5.0\n")
+	writeFile(t, filepath.Join(repo, "tests", "go-library", "go.mod"), "module example.com/ci/tests/go-library\n\ngo 1.26\n\nrequire (\n"+reqs+")\n")
+	flat, _ := renovateDryRun(t, repo, "full", "packageFiles with updates", "RENOVATE_GITHUB_COM_TOKEN="+githubToken(t))
+	updates := func(file, name string) []string {
+		var out []string
+		for _, e := range flat {
+			if e.manager == "gomod" && e.file == file && e.DepName == name {
+				for _, u := range e.Updates {
+					out = append(out, u.BranchName)
+				}
+			}
+		}
+		return out
+	}
+	if u := updates("go.mod", "github.com/google/uuid"); len(u) == 0 {
+		t.Error("корень: обычное обновление uuid не предлагается — проверка не показательна")
+	}
+	if u := updates("tests/go-library/go.mod", "github.com/google/uuid"); len(u) != 0 {
+		t.Errorf("tests/go-library: обычное обновление uuid предлагается: %v", u)
+	}
+	if u := updates("tests/go-library/go.mod", "golang.org/x/crypto"); len(u) != 1 || !strings.Contains(u[0], "vulnerability") {
+		t.Errorf("tests/go-library: ожидалась одна ветка уязвимости x/crypto, найдено %v", u)
 	}
 }
 

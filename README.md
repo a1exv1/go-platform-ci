@@ -4,7 +4,7 @@
 
 Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub и компоненты GitLab только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, а проекты на GitLab подключают компоненты из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` ([подключение](#подключение-на-gitlab)).
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.8.0`) или, на GitLab, ссылка компонента (`component: …@v0.8.0`), include Taskfile (`?ref=v0.8.0`) и пресет Renovate (`#v0.8.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.8.1`) или, на GitLab, ссылка компонента (`component: …@v0.8.1`), include Taskfile (`?ref=v0.8.1`) и пресет Renovate (`#v0.8.1`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
 Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), готовые бинарники инструментов и `platform-ci` из выпуска (v0.5) — в [ADR 0006](docs/adr/0006-platform-ci-release-binaries.md), находки потребителей v0.6 — в [ADR 0007](docs/adr/0007-v0.6-consumer-findings.md), сервис без proto, общая `generate` и файлы платформы и автора (v0.7) — в [ADR 0008](docs/adr/0008-v0.7-service-without-proto.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.1
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -73,7 +73,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.8.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.8.1
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -92,7 +92,7 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.8.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.8.1
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
@@ -159,7 +159,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.8.0"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.8.1"]
 }
 ```
 
@@ -231,13 +231,13 @@ examples/Taskfile.yml  тот же include taskfiles/go.yml, что в корн�
 ```yaml
 jobs:
   library:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.1
     permissions:
       contents: read
       security-events: write
 
   examples:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.1
     with:
       working-directory: examples
       artifact-prefix: examples- # имена артефактов двух вызовов не должны совпасть
@@ -298,7 +298,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.8.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.8.1
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -322,7 +322,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.8.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.8.1
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -338,10 +338,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.8.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.8.1
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.8.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.8.1
     flatten: true
 
 tasks: {}
@@ -363,7 +363,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.8.0
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.8.1
     permissions:
       contents: read
 ```
@@ -379,7 +379,7 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.8.0"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.8.1"]
   }
   ```
 
@@ -465,14 +465,14 @@ workflow:
     - when: always
 
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.8.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.8.1
 ```
 
 Сервис — вместо `go-library` (проверки библиотеки он уже включает):
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.8.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.8.1
     inputs:
       main-package: ./cmd/app
 ```
@@ -481,8 +481,8 @@ include:
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.8.0
-  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.8.0
+  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.8.1
+  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.8.1
 ```
 
 Правила подключения:
@@ -919,14 +919,16 @@ tools:
 
 | Пресет | Для кого | Что делает |
 |---|---|---|
-| `default` | основа остальных | `config:recommended`, `:configMigration`, `semanticCommits: enabled` (заголовки `chore(deps): …` и в репозитории с короткой историей), `minimumReleaseAge: 3 days` — кроме пакетов `a1exv1/go-platform-*` (теги `ci`, компоненты GitLab, Go-модули платформы: без задержки); `ignorePaths` — как в `config:recommended`, но без `**/examples/**`: модуль `examples/` читается вместе с корнем; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для манифеста инструментов (`toolset/manifest.yaml`) и дополнения потребителя (`.platform-tools.yaml`): пара «версия + хеш файла сумм выпуска» обновляется одним изменением, для `?ref=` в include Taskfile `ci` (любой `Taskfile.yml`, в том числе `examples/Taskfile.yml`) и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidy]` |
-| `library` | библиотеки | `default`, но ни один `go.mod` (корень и `examples/`) не обновляется (минимальные версии зависимостей). Исключение — PR `[SECURITY]` об уязвимостях, для прямых и косвенных зависимостей: они принимаются; уязвимость поднимается в корне и в `examples/go.mod` одной веткой, `go mod tidy` выполняется в обоих модулях. Зависимость, которая есть только в `examples/go.mod`, обновляется так же, как зависимость корня: только при уязвимости |
+| `default` | основа остальных | `config:recommended`, `:configMigration`, `semanticCommits: enabled` (заголовки `chore(deps): …` и в репозитории с короткой историей), `minimumReleaseAge: 3 days` — кроме пакетов `a1exv1/go-platform-*` (теги `ci`, компоненты GitLab, Go-модули платформы: без задержки); `ignorePaths` — как в `config:recommended`, но без `**/examples/**`: модуль `examples/` читается вместе с корнем; regex-менеджеры для строк `# renovate:` в workflows и Taskfile, для манифеста инструментов (`toolset/manifest.yaml`) и дополнения потребителя (`.platform-tools.yaml`): пара «версия + хеш файла сумм выпуска» обновляется одним изменением, для `?ref=` в include Taskfile `ci` (любой `Taskfile.yml`, в том числе `examples/Taskfile.yml`) и для тега пресета в `renovate.json`; группы `go toolchain`, `golangci-lint`, `go-platform-ci`; мажорные обновления любых зависимостей — только после подтверждения в Dependency Dashboard; `postUpdateOptions: [gomodTidyAll]` — `go mod tidy` в обновлённом модуле и во всех модулях, которые ссылаются на него локальным `replace` (`examples/` библиотеки): PR бота приходит с прибранным `examples/go.sum`, даже если зависимость в `examples` есть только в `go.sum` (ADR 0010) |
+| `library` | библиотеки | `default`, но ни один `go.mod` (корень и `examples/`) не обновляется (минимальные версии зависимостей). Исключение — PR `[SECURITY]` об уязвимостях, для прямых и косвенных зависимостей: они принимаются; уязвимость поднимается в корне и в `examples/go.mod` одной веткой, `go mod tidy` выполняется в обоих модулях (`gomodTidyAll`). Зависимость, которая есть только в `examples/go.mod`, обновляется так же, как зависимость корня: только при уязвимости |
 | `service` | сервисы | `default`, плюс все модули `github.com/a1exv1/go-platform-*` обновляются в сервисе одной группой `go-platform modules`, одним PR (ADR 0008 шаблона); набор версий проверяет CI сервиса |
 | `template` | шаблон сервисов | `default` без исключений |
 
 Политика Go: патчи — одной группой `go toolchain` (`separateMinorPatch: true`: без него Renovate кладёт патч в минорное обновление, и он выключается вместе с минором); минорные версии Renovate не предлагает (новую версию Go добавляют руками в матрицу N-1 и N); мажорные — только после подтверждения в Dependency Dashboard. Версию Task во входе `task-version` (`setup-task`) Renovate берёт из релизов `go-task/task` без префикса `v`; в компонентах GitLab `PLATFORM_CI_TASK_VERSION` хранит тег с `v` (по нему Renovate находит выпуск для пары с sha256 архива). Actions закреплены полным SHA с тегом в комментарии, Renovate обновляет SHA и комментарий вместе.
 
 Версия `ci` в вызовах workflow, в ссылках на компоненты GitLab, в `?ref=` Taskfile и в теге пресета поднимается одним PR (группа `go-platform-ci`), иначе `version-check` упадёт на расхождении. Пресеты читают также `templates/**` и `.gitlab-ci.yml` (версии Go, образ `docker`, пара версия + хеш архива Task). На GitLab Renovate запускается своим `renovate-runner` ([подключение](#остальные-файлы)).
+
+PR об обновлениях и уязвимостях открывает только Renovate. В репозитории потребителя `.github/dependabot.yml` не создавать, «Dependabot security updates» держать выключенными, а «Dependency graph» и «Dependabot alerts» — включёнными. Оповещения Dependabot — источник `vulnerabilityAlerts` для Renovate. Если включить и PR Dependabot, на одно оповещение придут два PR, и PR Dependabot не приберёт `examples/` (локальный `replace`; ADR 0010).
 
 Адрес `ci`, допустимый для `version-check`, по умолчанию — оба: GitHub и зеркало GitLab. Форк `ci` с другим адресом не пройдёт `version-check`, пока в `ALLOWED_REPOS` не указан его адрес.
 
