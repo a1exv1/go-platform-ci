@@ -225,8 +225,10 @@ tasks:
   test-integration:
     desc: >-
       Интеграционные тесты (тег integration): .ci-out/junit-integration.xml и summary/test-integration.md;
-      без *_integration_test.go — сводка «пропущено» и код 0 без запуска go
+      без *_integration_test.go — сводка «пропущено» и код 0 без запуска go.
+      TEST_INTEGRATION_TIMEOUT — срок go test -timeout (длительность Go, по умолчанию 10m, как у go test)
     vars:
+      TEST_INTEGRATION_TIMEOUT: '{{default "10m" .TEST_INTEGRATION_TIMEOUT}}'
       HAS:
         sh: >-
           find . \( -name .go -o -name .git -o -name vendor -o -name node_modules \) -prune -o -type f
@@ -244,7 +246,7 @@ tasks:
       - task: ci-install
         if: '[ -n {{shellQuote .HAS}} ]'
       - defer: '{{if and .HAS .EXIT_CODE}}{{.REPORT}} --exit-code {{.EXIT_CODE}}{{end}}'
-      - cmd: .bin/platform-ci tool run gotestsum -- --format pkgname --junitfile .ci-out/junit-integration.xml -- -race -count=1 -tags integration ./...
+      - cmd: .bin/platform-ci tool run gotestsum -- --format pkgname --junitfile .ci-out/junit-integration.xml -- -race -count=1 -timeout {{shellQuote .TEST_INTEGRATION_TIMEOUT}} -tags integration ./...
         if: '[ -n {{shellQuote .HAS}} ]'
       - cmd: '{{.REPORT}} --exit-code 0'
         if: '[ -n {{shellQuote .HAS}} ]'

@@ -27,6 +27,12 @@ spec:
       description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
       type: boolean
       default: false
+    integration-timeout-minutes:
+      description: >-
+        Срок go test в задаче integration, минуты (TEST_INTEGRATION_TIMEOUT); срок задачи GitLab —
+        на 15 минут больше (может быть выше срока проекта, но не выше срока раннера)
+      type: number
+      default: 10
     artifact-prefix:
       description: >-
         Служебный вход — префикс имён задач и артефактов (несколько подключений в одном пайплайне
@@ -155,9 +161,13 @@ $[[ inputs.artifact-prefix ]]test:
 # testcontainers — через сервис docker:dind (раннер должен быть privileged).
 $[[ inputs.artifact-prefix ]]integration:
   extends: .$[[ inputs.artifact-prefix ]]platform-ci-library
+  # Срок задачи = срок go test + 15 минут на образ, Task и сборку: GitLab складывает части
+  # длительности («25m 15m» — 40 минут, gitlab-chronic-duration).
+  timeout: $[[ inputs.integration-timeout-minutes ]]m 15m
   services:
     - docker:29.10.2-dind # renovate: datasource=docker depName=docker
   variables:
+    PLATFORM_CI_INTEGRATION_TIMEOUT: $[[ inputs.integration-timeout-minutes ]]
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
   rules:
@@ -182,7 +192,7 @@ $[[ inputs.artifact-prefix ]]integration:
     - exists:
         - "$[[ inputs.working-directory ]]/**/*_integration_test.go"
   script:
-    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" test-integration
+    - task --trusted-hosts "$PLATFORM_CI_TRUSTED_HOSTS" test-integration TEST_INTEGRATION_TIMEOUT="${PLATFORM_CI_INTEGRATION_TIMEOUT}m"
   artifacts:
     reports:
       junit: $[[ inputs.working-directory ]]/.ci-out/junit-integration.xml

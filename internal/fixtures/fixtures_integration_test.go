@@ -141,6 +141,14 @@ func TestFixtureLibrary(t *testing.T) {
 	})
 
 	good := makeCopy(t, "go-library")
+	t.Run("test-integration: TEST_INTEGRATION_TIMEOUT передаётся в go test -timeout", func(t *testing.T) {
+		c := makeCopy(t, "go-library")
+		out, err := task(t, c, "test-integration", "TEST_INTEGRATION_TIMEOUT=1ms")
+		expect(t, false, out, err)
+		if !strings.Contains(out, "test timed out after 1ms") {
+			t.Fatalf("нет срабатывания срока go test:\n%s", tail(out, 20))
+		}
+	})
 	t.Run("tidy-check на чистой копии", func(t *testing.T) {
 		out, err := task(t, good, "tidy-check")
 		expect(t, true, out, err)

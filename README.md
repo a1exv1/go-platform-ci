@@ -536,6 +536,7 @@ include:
 - При первом запуске (и после каждого изменения удалённого файла, например при смене `?ref=`) Task спрашивает, доверять ли удалённому Taskfile. Ответ «нет» завершает `task` с кодом 104.
 - Чтобы не отвечать на вопрос, доверие можно дать хосту: `task --trusted-hosts github.com lint`. Так делают workflows `ci`. Флаг `--yes` шире (соглашается на любые вопросы), поэтому в CI не используется.
 - Скачанные Taskfile кешируются в `.task/` в корне репозитория. Без сети: `task --offline lint` берёт их из кеша.
+- Параллельные процессы `task` с git-include на одной машине небезопасны (известное ограничение Task 3.55, проверено 2026-12-21; [go-task/task#3011](https://github.com/go-task/task/issues/3011)). Task клонирует репозиторий include в общий для пользователя каталог кеша (`~/Library/Caches/task/task-git-repos/` на macOS, `~/.cache/task/…` на Linux) и удаляет клон после запуска. Второй процесс в это время падает с `failed to clone repository …` или `stat …/task-git-repos/git/<хеш>/taskfiles/go.yml: no such file or directory`. `--offline` и `TASK_REMOTE_CACHE_DIR` не помогают: кеш `.task/` хранит только текст Taskfile, клон Task делает всё равно. Меры: запускайте `task` по очереди или повторяйте запуск при этих ошибках. Изолировать процессы можно только своим каталогом кеша пользователя: `XDG_CACHE_HOME=<каталог>` на Linux, `HOME=<каталог>` на macOS. На раннерах CI проблемы нет: у каждой задачи один процесс `task`.
 - Эталон golangci-lint встроен в CLI `platform-ci`. После первой установки (`.bin/platform-ci` и `.bin/golangci-lint`) `task --offline lint` работает без сети, в том числе с `GOPROXY=off`. Первая установка CLI и инструментов — скачивание с github.com (`go install` — только для ссылки не на тег). Инструмент `govulncheck` собирается `go run` и в офлайн-режиме нужен в кеше Go.
 
 ## Установка `task`
@@ -718,6 +719,7 @@ tools:
 | `GOIMPORTS_LOCAL_PREFIX` | пусто | `goimports.local-prefixes`; пусто — `github.com/a1exv1/go-platform` для модуля платформы, иначе путь модуля |
 | `RELEASE_PROXY_CHECK` | `true` | `false` — не проверять модуль в `proxy.golang.org` (приватные репозитории) |
 | `TEST_TITLE` | `test` | заголовок `summary/test.md`, например `test, Go 1.27.5` |
+| `TEST_INTEGRATION_TIMEOUT` | `10m` | срок `go test -timeout` задачи `test-integration` (длительность Go); адаптеры передают вход `integration-timeout-minutes` |
 | `SECOND_CI_SKIPPED` | `false` | для `release-publish` самого `ci`: `true` — дописать в Release «Адаптер GitLab в этой версии не проверен.» |
 | `ASSETS_DIR` | пусто | для `release-publish`: каталог вложений выпуска — все обычные файлы и обязательный `checksums.txt`, покрывающий остальные; пусто — выпуск без вложений. Только GitHub |
 | `PLATFORM_CI_RELEASES_URL` | `https://github.com/a1exv1/go-platform-ci/releases/download` | адрес вложений выпусков `ci` для `ci-install`: `<адрес>/<тег>/<файл>`. Нужен тесту и остаётся точкой для будущего зеркала выпусков |
@@ -772,6 +774,7 @@ tools:
 | `working-directory` | string | `"."` | каталог модуля относительно корня репозитория |
 | `task-version` | string | `"3.55.0"` | версия Task |
 | `trusted-hosts` | string | `github.com` | хосты удалённых Taskfile, которым `task` доверяет без вопроса (`--trusted-hosts`), через запятую |
+| `integration-timeout-minutes` | number | `10` | срок `go test` задачи `integration`, минуты (`TEST_INTEGRATION_TIMEOUT`). Задача GitHub ограничена 360 минутами по умолчанию, поэтому вход — до 300. В компоненте GitLab срок задачи — вход плюс 15 минут (`timeout`); он может быть выше срока проекта, но не выше срока раннера |
 | `schedule-only` | boolean | `false` | служебный: вести себя как запуск по расписанию (только `vuln`) |
 | `artifact-prefix` | string | `""` | служебный: префикс имён артефактов |
 
@@ -805,6 +808,7 @@ tools:
 | `buildinfo-package` | string | `"github.com/a1exv1/go-platform-core/buildinfo"` | пакет для ldflags `version` и `commit` |
 | `image-name` | string | `""` | имя образа после `ghcr.io/<owner>/`; пусто — имя репозитория (переменная `IMAGE_NAME` задачи `image`) |
 | `publish` | boolean | `true` | публиковать образ при push или `workflow_dispatch` по `main` и тегам `v*` |
+| `integration-timeout-minutes` | number | `10` | как в `go-library.yml` |
 | `schedule-only` | boolean | `false` | служебный, как в `go-library.yml` |
 | `artifact-prefix` | string | `""` | служебный, как в `go-library.yml` |
 

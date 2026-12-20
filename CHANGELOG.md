@@ -16,7 +16,8 @@
 - `tool`: необязательный файл платформы `.platform-tools.platform.yaml` (флаг `--platform-overlay`), читается перед `.platform-tools.yaml`. Запись автора с тем же `name` перекрывает запись платформы. `tool list` показывает источник `платформа`. Обёртки `tool shims` и `vuln` для `tools/` передают оба файла.
 - Подкоманда `platform-ci arch-config`: собирает `.go-arch-lint.yml` из `.go-arch-lint.platform.yml` и необязательного `.go-arch-lint.local.yml`. Словари сливаются вглубь, списки дописываются. Имена в `components` и `vendors` автора не совпадают с именами платформы, `version` задаёт только платформа. `null` и пустые значения в обоих файлах — ошибка. Без файла платформы подкоманда ничего не делает, но собранный ею `.go-arch-lint.yml` без файла платформы — ошибка (устаревшие правила). Свой `.go-arch-lint.yml` без заголовка `arch-config` не перезаписывается.
 - Фикстура `tests/go-service-noproto` (без proto, с файлами платформы и автора) и задача `fixture-service-noproto` в `ci.yml`: весь `go-service.yml`.
-- ADR 0008. README: раздел «Два источника настроек: платформа и автор», обязательные файлы сервиса.
+- Срок интеграционных тестов: переменная Taskfile `TEST_INTEGRATION_TIMEOUT` (`go test -timeout`, по умолчанию `10m`) и вход `integration-timeout-minutes` (по умолчанию 10) в `go-library.yml`, `go-service.yml` и компонентах GitLab. На GitLab срок задачи `integration` — вход плюс 15 минут.
+- ADR 0008. README: раздел «Два источника настроек: платформа и автор», обязательные файлы сервиса, ограничение Task 3.55 для параллельных `task` с git-include (go-task/task#3011).
 
 ### Изменено
 

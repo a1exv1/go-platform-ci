@@ -32,6 +32,10 @@ on:
         description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
         type: boolean
         default: false
+      integration-timeout-minutes:
+        description: Срок go test в задаче integration, минуты (TEST_INTEGRATION_TIMEOUT); до 300 — задача GitHub ограничена 360 минутами
+        type: number
+        default: 10
       artifact-prefix:
         description: Служебный вход — префикс имён артефактов (несколько вызовов в одном запуске не должны совпасть)
         type: string
@@ -426,7 +430,9 @@ jobs:
           restore-keys: |
             ${{ inputs.artifact-prefix }}integration-${{ runner.os }}-${{ needs.setup.outputs.go-version }}-
       - name: task test-integration
-        run: task --trusted-hosts "$TRUSTED_HOSTS" test-integration
+        env:
+          INTEGRATION_TIMEOUT: ${{ inputs.integration-timeout-minutes }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" test-integration TEST_INTEGRATION_TIMEOUT="${INTEGRATION_TIMEOUT}m"
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/test-integration.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/test-integration.md >>"$GITHUB_STEP_SUMMARY"
