@@ -85,3 +85,37 @@ func TestLintReportMissing(t *testing.T) {
 		t.Fatalf("код %d", code)
 	}
 }
+
+// Точные сводка и аннотация на реальном замечании gosec из живой проверки (lintprobe.go:7).
+func TestLintReportExactGosec(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "cc.json", `[{"description":"gosec: G104: Errors unhandled","check_name":"gosec","severity":"major",`+
+		`"fingerprint":"F","location":{"path":"internal/app/lintprobe.go","lines":{"begin":7}}}]`)
+	summary := filepath.Join(d, "lint.md")
+	code, stdout, stderr := run(t, map[string]string{"GITHUB_ACTIONS": "true"},
+		"lint-report", "--codeclimate", filepath.Join(d, "cc.json"), "--summary", summary, "--annotations", "10")
+	if code != 0 {
+		t.Fatalf("код %d: %s", code, stderr)
+	}
+	if want := "::error file=internal/app/lintprobe.go,line=7,title=gosec::G104: Errors unhandled\n"; stdout != want {
+		t.Fatalf("аннотации %q, ожидалось %q", stdout, want)
+	}
+	b, _ := os.ReadFile(summary)
+	want := "## lint\n\nЗамечаний: 1.\n\n| Файл | Строка | Линтер | Замечание |\n|---|---|---|---|\n" +
+		"| `internal/app/lintprobe.go` | 7 | gosec | G104: Errors unhandled |\n"
+	if string(b) != want {
+		t.Fatalf("сводка %q\nожидалось %q", b, want)
+	}
+}
+
+func TestLintReportExactClean(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "cc.json", "[]")
+	summary := filepath.Join(d, "lint.md")
+	code, stdout, _ := run(t, map[string]string{"GITHUB_ACTIONS": "true"},
+		"lint-report", "--codeclimate", filepath.Join(d, "cc.json"), "--summary", summary, "--annotations", "10")
+	b, _ := os.ReadFile(summary)
+	if code != 0 || stdout != "" || string(b) != "## lint\n\nЗамечаний нет.\n" {
+		t.Fatalf("код %d, stdout %q, сводка %q", code, stdout, b)
+	}
+}

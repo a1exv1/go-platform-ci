@@ -43,7 +43,7 @@ var adapterExceptions = []exception{
 	},
 	{
 		Pair: "go-library", Kind: "task", Name: "repo-visibility", Side: github,
-		Reason: "видимость нужна только для выбора SARIF/аннотаций на GitHub; GitLab показывает Code Quality в MR " +
+		Reason: "видимость нужна только для выбора, загружать ли SARIF на GitHub; GitLab показывает Code Quality в MR " +
 			"любого проекта и сам знает видимость (CI_PROJECT_VISIBILITY)",
 	},
 	{

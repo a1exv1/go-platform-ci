@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
 Приватная библиотека или сервис проходят CI без настроек, свои приватные модули подключаются входом и секретом, скачивание инструментов видно. Решения — в ADR 0009.
 
 ### Добавлено
@@ -12,11 +14,12 @@
 - Подкоманда `platform-ci lint-report`: сводка `.ci-out/summary/lint.md` по отчёту Code Climate; `--annotations N` — первые N замечаний аннотациями GitHub, остальные — строкой «ещё M». Задача `lint` пишет сводку всегда (и при замечаниях), переменная `LINT_ANNOTATIONS` (по умолчанию 0).
 - Вход `go-private` (`GOPRIVATE`) и необязательный секрет `go-private-token` у `go-library.yml`, `go-service.yml` и `release.yml`; вход `go-private` у компонентов GitLab (токен — `PLATFORM_CI_GO_PRIVATE_TOKEN`, без него — `CI_JOB_TOKEN`). git получает токен от помощника учётных данных только для сервера хостинга; токена нет в argv, URL, логах и `.gitconfig`.
 - Прогресс скачивания в stderr у `platform-ci tool install`, `tool run` (первая установка) и `ci-install`: в терминале — полоса в одну строку и итог на её месте («<инструмент> vX.Y.Z — скачан и проверен, N МБ, T с»), не в терминале (CI, `NO_COLOR`) — строка начала и строка итога; перед сборкой из исходников — строка «собираю … из исходников, это займёт минуты».
-- ADR 0009. README: раздел «Приватный репозиторий».
+- ADR 0009. README: раздел «Приватный репозиторий»; примеры закреплены на v0.8.0.
 
 ### Изменено
 
-- `go-library.yml`, задача `lint`: SARIF загружается в code scanning только в публичном репозитории. В непубличном — шаг-пропуск со строкой в логе и сводке, первые 10 замечаний — аннотациями (так же в PR из форка); сводка `summary/lint.md` — в сводке задачи всегда. Раньше `lint` в приватном репозитории падал на загрузке SARIF (`Resource not accessible by integration`).
+- `go-library.yml`, задача `lint`: SARIF загружается в code scanning только в публичном репозитории. В непубличном — шаг-пропуск со строкой в логе и сводке. Сводка `summary/lint.md` — в сводке задачи всегда.
+- `go-library.yml`, задача `lint`: аннотации замечаний даёт `lint-report` (первые 10, заголовок — линтер, сверх лимита — строка «ещё M») во всех репозиториях; problem matcher `go` из `setup-go` в этой задаче снимается. Раньше аннотации давал он по текстовому выводу golangci-lint. Раньше `lint` в приватном репозитории падал на загрузке SARIF (`Resource not accessible by integration`).
 - `release-check`: в непубличном репозитории проверка `proxy.golang.org` пропускается сама (путь модуля наружу не отправляется); видимость не определилась — отказ. Вход `proxy-check` прежний.
 - `release-check`, `release-publish`, `platform-upgrade`: пара `GIT_CONFIG_*` с токеном для git дописывается после пар окружения, а не затирает их.
 - Строки `platform-ci tool` и `ci-install` об установке: «скачан и проверен» с размером и временем вместо платформы в конце; `ci-install-service` пишет свои строки со своим префиксом.
@@ -310,7 +313,8 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.2...v0.5.0

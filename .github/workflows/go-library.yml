@@ -205,17 +205,16 @@ jobs:
       - name: repo-visibility.env в выходы шага
         id: visibility
         run: cat .ci-out/repo-visibility.env >>"$GITHUB_OUTPUT"
+      # Аннотации замечаний даёт lint-report (заголовок — линтер, сверх лимита — строка «ещё M»). Problem
+      # matcher «go» из setup-go сделал бы из текстового вывода golangci-lint вторую аннотацию на ту же строку.
+      - name: Без problem matcher setup-go
+        run: echo "::remove-matcher owner=go::"
       # Отчёты: .ci-out/lint.sarif, lint.codeclimate.json (пути от корня репозитория) и summary/lint.md.
-      # Где SARIF не загружается (непубличный репозиторий, PR из форка), первые 10 замечаний — аннотациями
-      # (у шага их число ограничено), полный список — в сводке.
+      # Первые 10 замечаний — аннотациями (у шага их число ограничено), полный список — в сводке.
       - name: task lint
         env:
           GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
-          LINT_ANNOTATIONS: >-
-            ${{ (steps.visibility.outputs.PLATFORM_CI_REPO_VISIBILITY != 'public' ||
-            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
-            && '10' || '0' }}
-        run: task --trusted-hosts "$TRUSTED_HOSTS" lint LINT_ANNOTATIONS="$LINT_ANNOTATIONS"
+        run: task --trusted-hosts "$TRUSTED_HOSTS" lint LINT_ANNOTATIONS=10
       - name: Сводка в задачу
         if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/lint.md', inputs.working-directory)) != '' }}
         run: cat .ci-out/summary/lint.md >>"$GITHUB_STEP_SUMMARY"

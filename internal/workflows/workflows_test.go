@@ -650,3 +650,37 @@ func TestGoPrivateEnv(t *testing.T) {
 		t.Errorf("go-service.yml: library.secrets.go-private-token = %q", got)
 	}
 }
+
+// setupGoMatcher — регулярное выражение problem matcher «go» из matchers.json actions/setup-go
+// (закреплённая версия v7.1.0, d8cbb8045d7f43706b9177cceb36c1f91a6644d5).
+var setupGoMatcher = regexp.MustCompile(`^\s*(.+\.go):(?:(\d+):(\d+):)? (.*)`)
+
+// TestLintSingleAnnotation — одна аннотация на замечание. Текстовый вывод golangci-lint подходит под
+// matcher setup-go (так он давал аннотацию «G104: Errors unhandled (gosec)»), а lint-report даёт свою.
+// Поэтому в задаче lint matcher снимается до task lint, а аннотации включены (LINT_ANNOTATIONS) всегда.
+func TestLintSingleAnnotation(t *testing.T) {
+	if !setupGoMatcher.MatchString("internal/app/lintprobe.go:7:2: G104: Errors unhandled (gosec)") {
+		t.Fatal("строка golangci-lint не подходит под matcher setup-go: проверьте выражение")
+	}
+	lint := load(t)["go-library.yml"].Jobs["lint"]
+	setupGo, removed, task := -1, -1, -1
+	for i, s := range lint.Steps {
+		switch {
+		case strings.HasPrefix(s.Uses, "actions/setup-go@"):
+			setupGo = i
+		case s.Run == `echo "::remove-matcher owner=go::"`:
+			removed = i
+			if s.If != "" {
+				t.Errorf("снятие matcher с условием %q", s.If)
+			}
+		case strings.Contains(s.Run, "task --trusted-hosts \"$TRUSTED_HOSTS\" lint "):
+			task = i
+			if !strings.Contains(s.Run, "LINT_ANNOTATIONS=10") {
+				t.Errorf("task lint без LINT_ANNOTATIONS=10: %q", s.Run)
+			}
+		}
+	}
+	if setupGo < 0 || removed < setupGo || task < removed {
+		t.Fatalf("порядок шагов: setup-go %d, remove-matcher %d, task lint %d", setupGo, removed, task)
+	}
+}
