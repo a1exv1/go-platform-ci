@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 
+	"github.com/a1exv1/go-platform-ci/internal/progress"
 	"github.com/a1exv1/go-platform-ci/toolset"
 )
 
@@ -77,6 +78,7 @@ func loadToolSet(env Env, platformOverlay, overlay, dir string) (*toolSet, error
 	}
 	return &toolSet{tools: tools, platform: platformOverlay, in: &toolset.Installer{
 		Dir: abs, BaseURL: toolBaseURL, GOOS: toolGOOS, GOARCH: toolGOARCH, Log: env.Stderr,
+		TTY: progress.IsTerminal(env.Stderr, env.Getenv),
 	}}, nil
 }
 

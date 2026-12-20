@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -190,6 +191,13 @@ func TestCIInstallDownload(t *testing.T) {
 			expect(t, true, out, err)
 			assertGoNotCalled(t, dir)
 			assertNoTempDirs(t, dir)
+			// Не терминал: строка начала и строка итога, без управляющих символов.
+			plat := strings.ReplaceAll(strings.TrimPrefix(name, "platform-ci_"), "_", "/")
+			re := regexp.MustCompile("(?m)^" + regexp.QuoteMeta(task+": скачиваю platform-ci "+ciInstallTag+" "+plat) + "\n" +
+				regexp.QuoteMeta(task+": platform-ci "+ciInstallTag+" — скачан и проверен, "+plat+", ") + `[0-9]+\.[0-9] МБ, [0-9]+ с$`)
+			if !re.MatchString(out) || strings.ContainsAny(out, "\r\x1b") {
+				t.Errorf("вывод не по форме:\n%q", out)
+			}
 			if n := srv.requests.Load() - before; n != 2 {
 				t.Errorf("запросов к выпуску %d, ожидалось 2 (checksums.txt и %s)", n, name)
 			}
@@ -264,7 +272,7 @@ func TestCIInstallNonTag(t *testing.T) {
 			env = append(env, "FAKE_GO_INSTALL=1", "FAKE_GO_VERSION="+ref)
 			out, err := run(t, dir, env, "task", "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ref, "PLATFORM_CI_RELEASES_URL="+srv.URL)
 			expect(t, true, out, err)
-			line := "ci-install: platform-ci@" + ref + " — go install (ссылка не тег выпуска)"
+			line := "ci-install: собираю platform-ci@" + ref + " из исходников, это займёт минуты (go install: ссылка не тег выпуска)"
 			if !strings.Contains(out, line) {
 				t.Errorf("в выводе нет строки %q:\n%s", line, tail(out, 10))
 			}
@@ -326,15 +334,15 @@ func TestCIInstallPlatform(t *testing.T) {
 				if got != c.want {
 					t.Errorf(".bin/platform-ci = %q, ожидалось вложение %s", got, c.want)
 				}
-				// Успех виден в логе одной строкой, как у platform-ci tool.
-				line := fmt.Sprintf("ci-install: platform-ci %s — скачан и проверен %s", ciInstallTag,
+				// Успех виден в логе строкой итога, как у platform-ci tool.
+				line := fmt.Sprintf("ci-install: platform-ci %s — скачан и проверен, %s, 0.0 МБ, ", ciInstallTag,
 					strings.ReplaceAll(strings.TrimPrefix(c.want, "platform-ci_"), "_", "/"))
 				if !strings.Contains(out, line) {
 					t.Errorf("в выводе нет строки %q:\n%s", line, tail(out, 10))
 				}
 				return
 			}
-			line := fmt.Sprintf("ci-install: platform-ci@%s — go install (нет бинарника для %s/%s)",
+			line := fmt.Sprintf("ci-install: собираю platform-ci@%s из исходников, это займёт минуты (go install: нет бинарника для %s/%s)",
 				ciInstallTag, strings.ToLower(c.s), c.m)
 			if !strings.Contains(out, line) {
 				t.Errorf("в выводе нет строки %q:\n%s", line, tail(out, 10))
@@ -475,4 +483,55 @@ func TestCIInstallSameInBothTaskfiles(t *testing.T) {
 	if goURL == nil || !reflect.DeepEqual(goURL, svcURL) {
 		t.Errorf("PLATFORM_CI_RELEASES_URL: go.yml %v, service.yml %v", goURL, svcURL)
 	}
+}
+
+// В терминале (stderr — псевдотерминал от script) — счётчик в одной строке, затем итог на её месте;
+// при обрыве строка счётчика стирается перед текстом ошибки.
+func TestCIInstallProgressTTY(t *testing.T) {
+	t.Parallel()
+	name := releaseAssetName(t)
+	bin := releaseBinary(t)
+	script, err := exec.LookPath("script")
+	if err != nil {
+		t.Skip("нет script для псевдотерминала")
+	}
+	inTTY := func(t *testing.T, dir string, env []string, args ...string) (string, error) {
+		t.Helper()
+		cmd := "task " + strings.Join(args, " ")
+		// script: BSD (macOS) — script -q файл команда…, util-linux — script -qec команда файл.
+		if runtime.GOOS == "darwin" {
+			return run(t, dir, env, script, "-q", "/dev/null", "sh", "-c", cmd)
+		}
+		return run(t, dir, env, script, "-qec", cmd, "/dev/null")
+	}
+	good := map[string][]byte{
+		ciInstallTag + "/checksums.txt": fmt.Appendf(nil, "%s  %s\n", sha256Hex(bin), name),
+		ciInstallTag + "/" + name:       bin,
+	}
+	t.Run("ok", func(t *testing.T) {
+		srv := newReleaseServer(t, good)
+		dir, env := ciInstallProject(t)
+		env = append(env, "CI=", "NO_COLOR=", "TERM=xterm")
+		out, err := inTTY(t, dir, env, "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL)
+		expect(t, true, out, err)
+		if strings.Contains(out, "скачиваю") {
+			t.Errorf("в терминале строки начала нет, есть счётчик:\n%q", out)
+		}
+		if !strings.Contains(out, "\r\x1b[Kci-install: platform-ci "+ciInstallTag+" — скачан и проверен, ") {
+			t.Errorf("итог не заменяет строку счётчика:\n%q", out)
+		}
+	})
+	t.Run("abort", func(t *testing.T) {
+		t.Parallel() // 404 повторяется curl около 6 с
+		files := map[string][]byte{ciInstallTag + "/checksums.txt": good[ciInstallTag+"/checksums.txt"]}
+		srv := newReleaseServer(t, files)
+		dir, env := ciInstallProject(t)
+		env = append(env, "CI=", "NO_COLOR=", "TERM=xterm")
+		out, err := inTTY(t, dir, env, "-d", dir, "ci-install", "PLATFORM_CI_INSTALL_REF="+ciInstallTag, "PLATFORM_CI_RELEASES_URL="+srv.URL)
+		expect(t, false, out, err)
+		if !strings.Contains(out, "\r\x1b[Kci-install: не удалось скачать "+srv.URL) {
+			t.Errorf("строка счётчика не стёрта перед ошибкой:\n%q", out)
+		}
+		assertNotInstalled(t, dir)
+	})
 }

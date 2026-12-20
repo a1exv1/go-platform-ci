@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -239,8 +240,84 @@ func TestInstallOK(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("в каталоге версии лишнее: %v", entries)
 	}
-	if log := in.Log.(*bytes.Buffer).String(); log != "platform-ci tool: скачан и проверен gotestsum v1.13.0 linux/amd64\n" {
+	// Вне терминала — строка начала и строка итога, без управляющих символов.
+	log := in.Log.(*bytes.Buffer).String()
+	if !doneLogRe.MatchString(log) {
 		t.Fatalf("лог %q", log)
+	}
+}
+
+// doneLogRe — вывод скачивания gotestsum вне терминала: строка начала с размером и строка итога.
+var doneLogRe = regexp.MustCompile(`^platform-ci tool: скачиваю gotestsum v1\.13\.0, 0\.0 МБ\n` +
+	`platform-ci tool: gotestsum v1\.13\.0 — скачан и проверен, 0\.0 МБ, [0-9]+\.[0-9] с\n$`)
+
+func TestInstallProgressTTY(t *testing.T) {
+	f := newFakeRelease(t)
+	tool := okTool(t, f)
+	in := f.installer(t.TempDir())
+	in.TTY = true
+	if _, err := in.Install(context.Background(), tool); err != nil {
+		t.Fatal(err)
+	}
+	log := in.Log.(*bytes.Buffer).String()
+	// Полоса начинается с очистки строки, итог заменяет её и завершается переводом строки.
+	re := regexp.MustCompile(`^\r\x1b\[Kgotestsum v1\.13\.0  0\.0/0\.0 МБ +[0-9]+%(\r\x1b\[K[^\n]*)*` +
+		`\r\x1b\[Kplatform-ci tool: gotestsum v1\.13\.0 — скачан и проверен, 0\.0 МБ, [0-9.]+ с\n$`)
+	if !re.MatchString(log) {
+		t.Fatalf("лог %q", log)
+	}
+	if strings.Count(log, "\n") != 1 {
+		t.Fatalf("в терминале — одна строка: %q", log)
+	}
+}
+
+func TestInstallAbortClearsProgress(t *testing.T) {
+	for _, tty := range []bool{false, true} {
+		f := newFakeRelease(t)
+		body := makeTarGz(t, tarEntry{name: "gotestsum", body: testPayload})
+		tool := f.release(testAsset, body, fmt.Sprintf("%s  %s\n", strings.Repeat("b", 64), testAsset))
+		in := f.installer(t.TempDir())
+		in.TTY = tty
+		_, err := in.Install(context.Background(), tool)
+		if err == nil {
+			t.Fatal("ожидалась ошибка")
+		}
+		log := in.Log.(*bytes.Buffer).String()
+		if strings.Contains(log, "скачан и проверен") {
+			t.Fatalf("tty=%v: итог при ошибке: %q", tty, log)
+		}
+		if tty && !strings.HasSuffix(log, "\r\x1b[K") {
+			t.Fatalf("полоса не стёрта перед ошибкой: %q", log)
+		}
+		if !tty && log != "platform-ci tool: скачиваю gotestsum v1.13.0, 0.0 МБ\n" {
+			t.Fatalf("лог %q", log)
+		}
+	}
+}
+
+func TestInstallBrokenConnection(t *testing.T) {
+	// Сервер обещает больше, чем отдаёт: обрыв посреди тела, все попытки.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, testSums) {
+			_, _ = w.Write([]byte(sumsFor(testAsset, []byte("x"))))
+			return
+		}
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte("partial"))
+	}))
+	defer srv.Close()
+	tool := newFakeRelease(t).release(testAsset, []byte("x"), sumsFor(testAsset, []byte("x")))
+	var log bytes.Buffer
+	in := &Installer{Dir: t.TempDir(), BaseURL: srv.URL, Client: srv.Client(), GOOS: "linux", GOARCH: "amd64", Log: &log, TTY: true}
+	old := retryDelay
+	retryDelay = time.Millisecond
+	defer func() { retryDelay = old }()
+	_, err := in.Install(context.Background(), tool)
+	if err == nil || !strings.Contains(err.Error(), "чтение ответа") {
+		t.Fatalf("ошибка %v", err)
+	}
+	if !strings.HasSuffix(log.String(), "\r\x1b[K") {
+		t.Fatalf("полоса не стёрта: %q", log.String())
 	}
 }
 
@@ -283,9 +360,13 @@ func TestInstallCachedNoNetwork(t *testing.T) {
 	before := f.requests()
 	in := f.installer(dir)
 	in.BaseURL = "http://127.0.0.1:1" // сети нет
+	in.TTY = true
 	p, err := in.Install(context.Background(), tool)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if log := in.Log.(*bytes.Buffer).String(); log != "" {
+		t.Fatalf("повторная установка печатает %q", log)
 	}
 	if n := f.requests() - before; n != 0 {
 		t.Fatalf("повторная установка сделала %d запросов", n)
@@ -742,7 +823,8 @@ func TestCommandFromSource(t *testing.T) {
 	if want := []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.11.0"}; !slices.Equal(cmd, want) {
 		t.Fatalf("команда %q, ожидалась %q", cmd, want)
 	}
-	wantLog := "platform-ci tool: govulncheck v1.11.0 — go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 (у инструмента нет выпусков с бинарниками)\n"
+	wantLog := "platform-ci tool: собираю govulncheck v1.11.0 из исходников, это займёт минуты\n" +
+		"platform-ci tool: govulncheck v1.11.0 — go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 (у инструмента нет выпусков с бинарниками)\n"
 	if log.String() != wantLog {
 		t.Fatalf("лог %q", log.String())
 	}
@@ -759,7 +841,8 @@ func TestCommandFromSource(t *testing.T) {
 	if want := []string{"go", "run", "gotest.tools/gotestsum@v1.12.0"}; !slices.Equal(cmd, want) {
 		t.Fatalf("команда %q, ожидалась %q", cmd, want)
 	}
-	wantLog = "platform-ci tool: gotestsum v1.12.0 — go run gotest.tools/gotestsum@v1.12.0 (версия перекрыта флагом --version)\n"
+	wantLog = "platform-ci tool: собираю gotestsum v1.12.0 из исходников, это займёт минуты\n" +
+		"platform-ci tool: gotestsum v1.12.0 — go run gotest.tools/gotestsum@v1.12.0 (версия перекрыта флагом --version)\n"
 	if log.String() != wantLog {
 		t.Fatalf("лог %q", log.String())
 	}

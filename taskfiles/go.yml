@@ -67,12 +67,34 @@ tasks:
           base={{shellQuote (trimSuffix "/" .PLATFORM_CI_RELEASES_URL)}}/$ref
           # Повторы — только с --retry-all-errors: curl 8.14 (macOS) с одним --retry после 404 или отказа
           # соединения возвращает код 0. С --retry-all-errors код верный, повторяется и 404 (около 6 с).
-          for f in checksums.txt "$name"; do
-            curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/$f" "$base/$f" || {
-              echo "ci-install: не удалось скачать $base/$f" >&2
-              exit 1
-            }
-          done
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/checksums.txt" "$base/checksums.txt" || {
+            echo "ci-install: не удалось скачать $base/checksums.txt" >&2
+            exit 1
+          }
+          # Прогресс — в stderr. Терминал (stderr — TTY, нет CI и NO_COLOR, TERM не dumb): счётчик скачанного
+          # в одной строке, затем итог на её месте. Иначе — строка начала и строка итога. Размер до
+          # скачивания неизвестен (лишний запрос ради него не делается), поэтому счётчик без процентов.
+          tty=
+          if [ -t 2 ] && [ -z "${CI:-}" ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then tty=1; fi
+          mb() { awk -v n="$1" 'BEGIN { printf "%.1f", n / 1048576 }'; }
+          started=$(date +%s)
+          [ -n "$tty" ] || echo "ci-install: скачиваю platform-ci $ref $os/$arch" >&2
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp/$name" "$base/$name" 2>"$tmp/curl.err" &
+          pid=$!
+          if [ -n "$tty" ]; then
+            while kill -0 "$pid" 2>/dev/null; do
+              n=$(wc -c <"$tmp/$name" 2>/dev/null || echo 0)
+              printf '\r\033[Kplatform-ci %s  %s МБ' "$ref" "$(mb "$n")" >&2
+              sleep 0.2
+            done
+          fi
+          rc=0
+          wait "$pid" || rc=$?
+          [ -z "$tty" ] || printf '\r\033[K' >&2
+          if [ "$rc" -ne 0 ]; then
+            echo "ci-install: не удалось скачать $base/$name: $(cat "$tmp/curl.err")" >&2
+            exit 1
+          fi
           want=$(awk -v f="$name" '$2 == f || $2 == "*" f { n++; h = $1 } END { if (n == 1) print h }' "$tmp/checksums.txt")
           if [ -z "$want" ]; then
             echo "ci-install: в $base/checksums.txt нет ровно одной строки для $name" >&2
@@ -88,15 +110,16 @@ tasks:
             exit 1
           fi
           chmod +x "$tmp/$name"
-          mv -f "$tmp/$name" .bin/platform-ci
-          echo "ci-install: platform-ci $ref — скачан и проверен $os/$arch" >&2
-          exit 0
+          mv -f "$tmp/$name" "$tmp/platform-ci"
+          size=$(wc -c <"$tmp/platform-ci" | tr -d ' ')
+          echo "ci-install: platform-ci $ref — скачан и проверен, $os/$arch, $(mb "$size") МБ, $(($(date +%s) - started)) с" >&2
+        else
+          echo "ci-install: собираю platform-ci@$ref из исходников, это займёт минуты (go install: $reason)" >&2
+          GOBIN="$tmp" go install "github.com/a1exv1/go-platform-ci/cmd/platform-ci@$ref" || {
+            echo "ci-install: не удалось поставить platform-ci@$ref (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
+            exit 1
+          }
         fi
-        echo "ci-install: platform-ci@$ref — go install ($reason)" >&2
-        GOBIN="$tmp" go install "github.com/a1exv1/go-platform-ci/cmd/platform-ci@$ref" || {
-          echo "ci-install: не удалось поставить platform-ci@$ref (CLI есть в go-platform-ci начиная с v0.2.0; нужен Go 1.26+, GOTOOLCHAIN=local)" >&2
-          exit 1
-        }
         {{- end}}
         mv -f "$tmp/platform-ci" .bin/platform-ci
 

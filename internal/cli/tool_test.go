@@ -129,7 +129,7 @@ func TestToolRunExecs(t *testing.T) {
 	if c.argv0 != bin || !slices.Equal(c.argv, []string{bin, "--format", "pkgname", "./..."}) {
 		t.Fatalf("exec %q %q", c.argv0, c.argv)
 	}
-	if !strings.Contains(stderr, "скачан и проверен gotestsum v1.13.0") {
+	if !strings.Contains(stderr, "gotestsum v1.13.0 — скачан и проверен") {
 		t.Fatalf("stderr %q", stderr)
 	}
 	// Без аргументов после имени и без -- тоже можно.
@@ -157,7 +157,8 @@ func TestToolRunFromSource(t *testing.T) {
 	if c.argv0 != goBin || !slices.Equal(c.argv, []string{"go", "run", "golang.org/x/vuln/cmd/govulncheck@v1.11.0", "./..."}) {
 		t.Fatalf("exec %q %q", c.argv0, c.argv)
 	}
-	want := "platform-ci tool: govulncheck v1.11.0 — go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 (у инструмента нет выпусков с бинарниками)\n"
+	want := "platform-ci tool: собираю govulncheck v1.11.0 из исходников, это займёт минуты\n" +
+		"platform-ci tool: govulncheck v1.11.0 — go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 (у инструмента нет выпусков с бинарниками)\n"
 	if stderr != want {
 		t.Fatalf("stderr %q\nwant %q", stderr, want)
 	}
