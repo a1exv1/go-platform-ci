@@ -53,7 +53,7 @@ jobs:
   # адаптера (вход или литералы GO_OLDSTABLE/GO_STABLE); формат проверяют fromJSON и setup-go.
   setup:
     name: setup
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: {}
     outputs:
       go-versions: ${{ inputs.go-versions || format('["{0}","{1}"]', env.GO_OLDSTABLE, env.GO_STABLE) }}
@@ -69,7 +69,7 @@ jobs:
     name: version-check
     needs: setup
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:
@@ -126,7 +126,7 @@ jobs:
     name: lint
     needs: setup
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       security-events: write
@@ -212,7 +212,7 @@ jobs:
     name: tidy
     needs: setup
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:
@@ -267,7 +267,7 @@ jobs:
     name: generate
     needs: setup
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:
@@ -322,7 +322,7 @@ jobs:
     name: test (go ${{ matrix.go }})
     needs: setup
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     strategy:
@@ -386,7 +386,7 @@ jobs:
     name: integration
     needs: setup
     if: github.event_name != 'schedule' && !inputs.schedule-only
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:
@@ -451,7 +451,7 @@ jobs:
   vuln:
     name: vuln
     needs: setup
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     concurrency:

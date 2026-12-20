@@ -37,6 +37,7 @@ type workflow struct {
 }
 
 type job struct {
+	RunsOn      any            `yaml:"runs-on"`
 	Uses        string         `yaml:"uses"`
 	If          string         `yaml:"if"`
 	With        map[string]any `yaml:"with"`
@@ -543,5 +544,40 @@ func TestReleaseAssetsWiring(t *testing.T) {
 	}
 	if p, _ := yaml.Marshal(ra.Permissions); strings.TrimSpace(string(p)) != "contents: read" {
 		t.Errorf("ci.yml: release-assets: permissions %s, want только contents: read", p)
+	}
+}
+
+// Метки раннеров. Версию ОС задач выбирает ci: все задачи — на runnerLabel. Итоговая задача ci-ok
+// (здесь и у потребителей, пример README) — на метке без версии ubuntu-slim: ей хватает bash и jq,
+// а Renovate не предлагает обновить метку без версии, и ci-ok потребителя не расходится с ci.
+const (
+	runnerLabel   = "ubuntu-26.04"
+	ciOkRunner    = "ubuntu-slim"
+	readmeExample = "../../README.md"
+)
+
+func TestRunnerLabels(t *testing.T) {
+	for _, name := range sortedNames(load(t)) {
+		w := load(t)[name]
+		for jn, j := range w.Jobs {
+			if j.Uses != "" {
+				continue
+			}
+			want := runnerLabel
+			if jn == "ci-ok" {
+				want = ciOkRunner
+			}
+			if got, _ := j.RunsOn.(string); got != want {
+				t.Errorf("%s: задача %s: runs-on %v, ожидалось %s", name, jn, j.RunsOn, want)
+			}
+		}
+	}
+	readme, err := os.ReadFile(readmeExample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)\n  ci-ok:\n.*?runs-on: (\S+)`).FindStringSubmatch(string(readme))
+	if m == nil || m[1] != ciOkRunner {
+		t.Errorf("README: пример ci-ok потребителя должен идти на %s, найдено %v", ciOkRunner, m)
 	}
 }

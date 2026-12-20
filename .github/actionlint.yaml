@@ -1,4 +1,10 @@
 # Настройки actionlint (task lint).
+# Метка GitHub-раннера ubuntu-26.04 (GA с 2026-09-17) вышла позже actionlint v1.7.12, и он её не знает.
+# Это не self-hosted раннер: список лишь снимает ложное «label is unknown». При обновлении actionlint
+# (PR Renovate в .platform-tools.yaml) убрать список и прогнать task lint-ci: без ошибки — метка известна.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
 paths:
   .github/workflows/**/*.yml:
     ignore:

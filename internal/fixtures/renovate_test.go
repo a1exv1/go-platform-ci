@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -55,8 +56,9 @@ type dep struct {
 	Datasource    string `json:"datasource"`
 	DepType       string `json:"depType"`
 	Updates       []struct {
-		NewValue  string `json:"newValue"`
-		NewDigest string `json:"newDigest"`
+		NewValue   string `json:"newValue"`
+		NewDigest  string `json:"newDigest"`
+		BranchName string `json:"branchName"`
 	} `json:"updates"`
 }
 
@@ -251,6 +253,7 @@ func TestRenovatePresets(t *testing.T) {
 		PackageRules      []rule   `json:"packageRules"`
 		PostUpdateOptions []string `json:"postUpdateOptions"`
 		Extends           []string `json:"extends"`
+		SemanticCommits   string   `json:"semanticCommits"`
 	}
 	load := func(name string) preset {
 		var p preset
@@ -287,10 +290,34 @@ func TestRenovatePresets(t *testing.T) {
 			return r.MatchDatasources == nil && r.MatchPackageNames == nil && eq(r.MatchUpdateTypes, "major") && isTrue(r.DependencyDashboardApprove)
 		}) > 0},
 		{"postUpdateOptions содержит gomodTidy", strings.Contains(strings.Join(def.PostUpdateOptions, ","), "gomodTidy")},
-		{"go-task/task: версия из тега без префикса v (extractVersion)", any(def, func(r rule) bool {
-			return eq(r.MatchPackageNames, "go-task/task") && r.ExtractVersion == `^v(?<version>\d+\.\d+\.\d+)$`
-		}) > 0},
+		{"semanticCommits: enabled (в репозитории с короткой историей auto даёт «Update dependency …»)", def.SemanticCommits == "enabled"},
+		{"go-task/task: версия из тега без префикса v (extractVersion) только для github-releases", any(def, func(r rule) bool {
+			return eq(r.MatchPackageNames, "go-task/task") && eq(r.MatchDatasources, "github-releases") && r.ExtractVersion == `^v(?<version>\d+\.\d+\.\d+)$`
+		}) == 1 && any(def, func(r rule) bool {
+			return eq(r.MatchPackageNames, "go-task/task") && strings.Contains(strings.Join(r.MatchDatasources, ","), "github-release-attachments")
+		}) == 0},
 	}
+	// minimumReleaseAge: null у пакетов платформы. В Go null и отсутствие ключа неразличимы, поэтому — сырой JSON.
+	var raw struct {
+		PackageRules []map[string]json.RawMessage `json:"packageRules"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate", "default.json"))), &raw); err != nil {
+		t.Fatal(err)
+	}
+	noDelay := 0
+	for _, r := range raw.PackageRules {
+		var names []string
+		_ = json.Unmarshal(r["matchPackageNames"], &names)
+		if age, ok := r["minimumReleaseAge"]; ok && string(age) == "null" &&
+			eq(names, "a1exv1/go-platform-*", "github.com/a1exv1/go-platform-*", "gitlab.com/a1exv1/go-platform-*") && len(r) == 3 {
+			noDelay++
+		}
+	}
+	checks = append(checks, struct {
+		name string
+		ok   bool
+	}{"пакеты a1exv1/go-platform-* (теги, Go-модули, компоненты GitLab) — без minimumReleaseAge, остальное — 3 дня",
+		noDelay == 1 && strings.Contains(readFile(t, filepath.Join(root, "renovate", "default.json")), `"minimumReleaseAge": "3 days"`)})
 	svc := load("service.json")
 	checks = append(checks,
 		struct {
@@ -319,14 +346,30 @@ func TestRenovatePresets(t *testing.T) {
 // и возвращает все извлечённые зависимости.
 func extractDeps(t *testing.T, repo string) []extracted {
 	t.Helper()
-	return renovateDryRun(t, repo, "extract", "Extracted dependencies")
+	flat, _ := renovateDryRun(t, repo, "extract", "Extracted dependencies")
+	return flat
 }
 
 // lookupDeps — то же, но с поиском обновлений (сеть): зависимости несут updates. Для github-release-attachments
 // Renovate требует токен GitHub: берётся из GITHUB_COM_TOKEN, GITHUB_TOKEN, GH_TOKEN или `gh auth token`.
 func lookupDeps(t *testing.T, repo string) []extracted {
 	t.Helper()
-	return renovateDryRun(t, repo, "lookup", "packageFiles with updates", "RENOVATE_GITHUB_COM_TOKEN="+githubToken(t))
+	flat, _ := lookupDepsProblems(t, repo)
+	return flat
+}
+
+// lookupDepsProblems — lookupDeps плюс «Repository Problems» прогона (то, что Renovate выводит в панель).
+// Предупреждение о пресете владельца отброшено: на платформе local его нет всегда.
+func lookupDepsProblems(t *testing.T, repo string) ([]extracted, []string) {
+	t.Helper()
+	flat, problems := renovateDryRun(t, repo, "lookup", "packageFiles with updates", "RENOVATE_GITHUB_COM_TOKEN="+githubToken(t))
+	var out []string
+	for _, p := range problems {
+		if !strings.Contains(p, "default owner preset") {
+			out = append(out, p)
+		}
+	}
+	return flat, out
 }
 
 func githubToken(t *testing.T) string {
@@ -343,13 +386,19 @@ func githubToken(t *testing.T) string {
 	return ""
 }
 
-// renovateDryRun запускает renovate --dry-run=<mode> и разбирает packageFiles из сообщения debug-лога msg.
-func renovateDryRun(t *testing.T, repo, mode, msg string, env ...string) []extracted {
+// renovateDryRun запускает renovate --dry-run=<mode> и разбирает packageFiles из сообщения debug-лога msg
+// и список «repository problems».
+func renovateDryRun(t *testing.T, repo, mode, msg string, env ...string) ([]extracted, []string) {
 	t.Helper()
 	requireNode(t)
 	root := repoRoot(t)
 	config := filepath.Join(t.TempDir(), "config.json")
-	writeFile(t, config, readFile(t, filepath.Join(root, "renovate/default.json")))
+	// Пресет в renovate.json репозитория — глобальная конфигурация пуста, иначе customManagers сложатся дважды.
+	global := readFile(t, filepath.Join(root, "renovate/default.json"))
+	if fileExists(filepath.Join(repo, "renovate.json")) {
+		global = "{}\n"
+	}
+	writeFile(t, config, global)
 	if out, err := run(t, repo, nil, "git", "init", "-q"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -364,6 +413,7 @@ func renovateDryRun(t *testing.T, repo, mode, msg string, env ...string) []extra
 		t.Fatalf("renovate --dry-run=%s: %v\n%s", mode, err, tail(stderr.String(), 20))
 	}
 	var files map[string][]packageFile
+	var problems []string
 	sc := bufio.NewScanner(strings.NewReader(string(logOut)))
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -371,6 +421,10 @@ func renovateDryRun(t *testing.T, repo, mode, msg string, env ...string) []extra
 			Msg          string                   `json:"msg"`
 			PackageFiles map[string][]packageFile `json:"packageFiles"` // "Extracted dependencies"
 			Config       map[string][]packageFile `json:"config"`       // "packageFiles with updates"
+			RepoProblems []string                 `json:"repoProblems"` // "repository problems"
+		}
+		if json.Unmarshal(sc.Bytes(), &line) == nil && line.Msg == "repository problems" {
+			problems = line.RepoProblems
 		}
 		if json.Unmarshal(sc.Bytes(), &line) == nil && line.Msg == msg {
 			files = line.PackageFiles
@@ -390,7 +444,151 @@ func renovateDryRun(t *testing.T, repo, mode, msg string, env ...string) []extra
 			}
 		}
 	}
-	return flat
+	return flat, problems
+}
+
+// TestRenovateExamplesModule: модуль examples/ (второй go.mod с replace ../ и свой Taskfile.yml) Renovate
+// читает так же, как корень: config:recommended исключает **/examples/** (:ignoreModulesAndTests), пресет
+// возвращает каталог в обход. Каталоги тестов (tests/) по-прежнему исключены. Пресет кладётся в renovate.json
+// репозитория: ignorePaths глобальной конфигурации перекрывается конфигурацией репозитория.
+func TestRenovateExamplesModule(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	taskfile := `version: "3"
+includes:
+  go:
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.4.0
+    flatten: true
+`
+	for _, d := range []string{"", "examples", "tests/fixture"} {
+		writeFile(t, filepath.Join(repo, d, "Taskfile.yml"), taskfile)
+	}
+	writeFile(t, filepath.Join(repo, "go.mod"), "module example.com/lib\n\ngo 1.26\n\nrequire github.com/google/uuid v1.5.0\n")
+	writeFile(t, filepath.Join(repo, "examples", "go.mod"), "module example.com/lib/examples\n\ngo 1.26\n\nreplace example.com/lib => ../\n\nrequire (\n\texample.com/lib v0.0.0-00010101000000-000000000000\n\tgithub.com/google/uuid v1.5.0\n)\n")
+	writeFile(t, filepath.Join(repo, "renovate.json"), readFile(t, filepath.Join(root, "renovate", "default.json")))
+	flat, _ := renovateDryRun(t, repo, "extract", "Extracted dependencies")
+	for _, c := range []struct {
+		manager, file, name string
+		want                int
+	}{
+		{"regex", "Taskfile.yml", "a1exv1/go-platform-ci", 1},
+		{"regex", "examples/Taskfile.yml", "a1exv1/go-platform-ci", 1},
+		{"gomod", "examples/go.mod", "github.com/google/uuid", 1},
+		{"regex", "tests/fixture/Taskfile.yml", "a1exv1/go-platform-ci", 0},
+	} {
+		if n := countDeps(flat, c.manager, c.file, c.name, "", ""); n != c.want {
+			t.Errorf("%s: %s извлечён %d раз, ожидалось %d", c.file, c.name, n, c.want)
+		}
+	}
+}
+
+// presetWithParent собирает пресет name (renovate/<name>.json, extends ["./default"]) с default.json в один
+// JSON для renovate.json тестового репозитория: на платформе local ссылки ./default не разрешаются.
+// packageRules — сначала default, затем name, как при extends.
+func presetWithParent(t *testing.T, name string) string {
+	t.Helper()
+	root := repoRoot(t)
+	var def, child map[string]any
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate", "default.json"))), &def); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate", name+".json"))), &child); err != nil {
+		t.Fatal(err)
+	}
+	if ext, _ := child["extends"].([]any); len(ext) != 1 || ext[0] != "./default" {
+		t.Fatalf("%s.json: extends %v, ожидалось [./default]", name, child["extends"])
+	}
+	for k, v := range child {
+		switch k {
+		case "extends", "$schema", "description":
+		case "packageRules":
+			def[k] = append(def[k].([]any), v.([]any)...)
+		default:
+			def[k] = v
+		}
+	}
+	b, err := json.MarshalIndent(def, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b) + "\n"
+}
+
+// TestRenovateLibraryExamplesGoMod: пресет library и модуль examples/ (go.mod с replace ../). Обычное обновление
+// не открывается ни в корне, ни в examples; уязвимость (OSV, x/crypto v0.58.0, GO-2026-5932) поднимается в обоих
+// go.mod одной веткой; модули платформы в библиотеке тоже не обновляются (группа платформы — только в service).
+func TestRenovateLibraryExamplesGoMod(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	reqs := "\tgithub.com/a1exv1/go-platform-core v0.4.0\n\tgithub.com/google/uuid v1.5.0\n\tgolang.org/x/crypto v0.58.0\n"
+	writeFile(t, filepath.Join(repo, "go.mod"), "module example.com/lib\n\ngo 1.26\n\nrequire (\n"+reqs+")\n")
+	writeFile(t, filepath.Join(repo, "examples", "go.mod"), "module example.com/lib/examples\n\ngo 1.26\n\nreplace example.com/lib => ../\n\nrequire (\n\texample.com/lib v0.0.0-00010101000000-000000000000\n"+reqs+")\n")
+	writeFile(t, filepath.Join(repo, "renovate.json"), presetWithParent(t, "library"))
+	flat, _ := renovateDryRun(t, repo, "full", "packageFiles with updates", "RENOVATE_GITHUB_COM_TOKEN="+githubToken(t))
+	branches := map[string][]string{}
+	for _, e := range flat {
+		if e.manager != "gomod" {
+			continue
+		}
+		for _, u := range e.Updates {
+			branches[e.DepName] = append(branches[e.DepName], e.file+"@"+u.BranchName)
+		}
+	}
+	for _, name := range []string{"github.com/google/uuid", "github.com/a1exv1/go-platform-core"} {
+		if len(branches[name]) != 0 {
+			t.Errorf("%s: обычное обновление открывается: %v", name, branches[name])
+		}
+	}
+	crypto := branches["golang.org/x/crypto"]
+	slices.Sort(crypto)
+	if len(crypto) != 2 || !strings.HasPrefix(crypto[0], "examples/go.mod@") || !strings.HasPrefix(crypto[1], "go.mod@") ||
+		strings.SplitN(crypto[0], "@", 2)[1] != strings.SplitN(crypto[1], "@", 2)[1] || !strings.Contains(crypto[0], "vulnerability") {
+		t.Errorf("x/crypto [SECURITY]: ожидалась одна ветка уязвимости для go.mod и examples/go.mod, найдено %v", crypto)
+	}
+}
+
+// TestRenovateIgnorePathsInSync: ignorePaths пресета — список :ignoreModulesAndTests той версии renovate, что
+// в RENOVATE_VERSION, без **/examples/**. Обновление renovate, поменявшее список, видно здесь.
+func TestRenovateIgnorePathsInSync(t *testing.T) {
+	requireNode(t)
+	root := repoRoot(t)
+	out, err := exec.Command("npx", "--yes", "--package", "renovate@"+renovateVersion(t), "--",
+		"node", "-e", `const p=require("path"),fs=require("fs");const b=fs.realpathSync(require("child_process").execSync("command -v renovate",{shell:"/bin/sh"}).toString().trim());let d=p.dirname(b);while(!fs.existsSync(p.join(d,"package.json")))d=p.dirname(d);process.stdout.write(d)`).Output()
+	if err != nil {
+		t.Fatalf("каталог пакета renovate: %v", err)
+	}
+	src := readFile(t, filepath.Join(strings.TrimSpace(string(out)), "dist", "config", "presets", "internal", "default.preset.js"))
+	m := regexp.MustCompile(`(?s)ignoreModulesAndTests: \{.*?ignorePaths: \[(.*?)\]`).FindStringSubmatch(src)
+	if m == nil {
+		t.Fatal("в default.preset.js renovate нет ignoreModulesAndTests.ignorePaths (формат изменился?)")
+	}
+	var want []string
+	for _, q := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(m[1], -1) {
+		if q[1] != "**/examples/**" {
+			want = append(want, q[1])
+		}
+	}
+	if len(want) == 0 {
+		t.Fatal("список ignorePaths renovate пуст")
+	}
+	var def struct {
+		IgnorePaths []string `json:"ignorePaths"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate", "default.json"))), &def); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(def.IgnorePaths, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ignorePaths пресета:\n%v\nожидалось (renovate %s без **/examples/**):\n%v", def.IgnorePaths, renovateVersion(t), want)
+	}
+	// renovate.json самого ci заменяет список пресета (массив не сливается): тот же список плюс testdata.
+	var own struct {
+		IgnorePaths []string `json:"ignorePaths"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, "renovate.json"))), &own); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(own.IgnorePaths, "\n") != strings.Join(append(want, "**/testdata/**"), "\n") {
+		t.Errorf("renovate.json: ignorePaths %v, ожидался список пресета и **/testdata/**", own.IgnorePaths)
+	}
 }
 
 // copyFiles копирует файлы каталога src (без вложенных каталогов) в dst.
@@ -749,6 +947,50 @@ func TestRenovateToolsetDigestUpdate(t *testing.T) {
 		return
 	}
 	t.Fatalf("buf не извлечён: %+v", flat)
+}
+
+// Сухой прогон со старой парой Task в компоненте: Renovate находит выпуск по тегу (версия с префиксом v,
+// иначе GET releases/tags/<версия> отвечает 404 и в панели — «lookupUpdates error») и поднимает версию
+// и sha256 архива вместе. Версия текущего шаблона тоже ищется без ошибки.
+func TestRenovateTaskLookup(t *testing.T) {
+	root := repoRoot(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	copyFiles(t, filepath.Join(root, "internal", "fixtures", "testdata", "task-old-pair"), filepath.Join(repo, "templates"), "go-library.yml")
+	copyFiles(t, filepath.Join(root, "templates"), filepath.Join(repo, "templates", "current"), "go-library.yml")
+	flat, problems := lookupDepsProblems(t, repo)
+	for _, p := range problems {
+		t.Errorf("проблема Renovate: %s", p)
+	}
+	seen := map[string]bool{}
+	for _, e := range flat {
+		if e.manager != "regex" || e.DepName != "go-task/task" {
+			continue
+		}
+		seen[e.file] = true
+		if !strings.HasPrefix(e.CurrentValue, "v") {
+			t.Errorf("%s: версия Task %q без префикса v: поиск выпуска по тегу не пройдёт", e.file, e.CurrentValue)
+		}
+		if e.file != "templates/go-library.yml" {
+			continue
+		}
+		if len(e.Updates) == 0 {
+			t.Fatalf("обновление Task не найдено: %+v", e.dep)
+		}
+		u := e.Updates[0]
+		if !strings.HasPrefix(u.NewValue, "v") || u.NewValue == "v3.50.0" ||
+			!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(u.NewDigest) || u.NewDigest == e.CurrentDigest {
+			t.Errorf("версия %s, хеш %s не обновились вместе", u.NewValue, u.NewDigest)
+		}
+		// Для известной версии хеш архива из task_checksums.txt проверен вручную 2026-12-20.
+		if u.NewValue == "v3.55.0" && u.NewDigest != "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03" {
+			t.Errorf("v3.55.0: хеш %s, ожидался 82ed4207…", u.NewDigest)
+		}
+	}
+	for _, f := range []string{"templates/go-library.yml", "templates/current/go-library.yml"} {
+		if !seen[f] {
+			t.Errorf("%s: пара Task не извлечена", f)
+		}
+	}
 }
 
 // Отрицательный случай: строка между version и checksums_sha256 ломает пару, и расхождение видно по счётчикам.

@@ -1,0 +1,8 @@
+version: "3"
+
+# Модуль examples/ библиотеки-фикстуры: свой go.mod с replace ../ и свой Taskfile, как у библиотек
+# платформы с примерами. Общий Taskfile — по локальному пути; потребители — удалённо, тем же ?ref=, что корень.
+includes:
+  go:
+    taskfile: ../../../taskfiles/go.yml
+    flatten: true

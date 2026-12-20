@@ -41,7 +41,7 @@ spec:
     # Кеш модулей — в кеше GitLab: файлы должны быть удаляемыми (go clean, очистка рабочего каталога).
     GOFLAGS: -modcacherw
     GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.go/golangci-lint
-    PLATFORM_CI_TASK_VERSION: "3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
+    PLATFORM_CI_TASK_VERSION: "v3.55.0" # renovate-pair: datasource=github-release-attachments depName=go-task/task
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
     # Политика кеша по умолчанию — только чтение; pull-push — правилом задачи на ветке по умолчанию.
     PLATFORM_CI_CACHE_POLICY: pull
@@ -57,7 +57,7 @@ spec:
     policy: $PLATFORM_CI_CACHE_POLICY
   before_script:
     - uname -m
-    - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION}/task_linux_amd64.tar.gz"
+    - curl -fsSLo /tmp/task_linux_amd64.tar.gz "https://github.com/go-task/task/releases/download/v${PLATFORM_CI_TASK_VERSION#v}/task_linux_amd64.tar.gz"
     - echo "$PLATFORM_CI_TASK_SHA256  /tmp/task_linux_amd64.tar.gz" >/tmp/task_linux_amd64.sha256
     - sha256sum -c /tmp/task_linux_amd64.sha256
     - tar -xzf /tmp/task_linux_amd64.tar.gz -C /usr/local/bin task

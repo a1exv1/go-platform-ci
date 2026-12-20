@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -67,6 +68,11 @@ func makeCopy(t *testing.T, name string) string {
 	}
 	tf = bytes.ReplaceAll(tf, []byte("../../taskfiles/"), []byte(filepath.Join(root, "taskfiles")+"/"))
 	writeFile(t, filepath.Join(dst, "Taskfile.yml"), string(tf))
+	// Модуль examples/ фикстуры подключает общий Taskfile на уровень глубже.
+	if ex := filepath.Join(dst, "examples", "Taskfile.yml"); fileExists(ex) {
+		tf := strings.ReplaceAll(readFile(t, ex), "../../../taskfiles/", filepath.Join(root, "taskfiles")+"/")
+		writeFile(t, ex, tf)
+	}
 	if out, err := run(t, dst, nil, "git", "init", "-q"); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}

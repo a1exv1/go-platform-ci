@@ -353,7 +353,8 @@ func TestToolVersionsMatch(t *testing.T) {
 		}
 	}
 
-	// task-version: все workflows и PLATFORM_CI_TASK_VERSION всех компонентов — одно значение.
+	// task-version: все workflows и PLATFORM_CI_TASK_VERSION всех компонентов — одна версия; в компонентах
+	// с префиксом v (тег выпуска: по нему Renovate ищет выпуск для пары с sha256), во входе workflow — без него.
 	taskVersion := ""
 	for _, p := range components {
 		tv, ok := gh[p+".yml"].On.WorkflowCall.Inputs["task-version"].(map[string]any)
@@ -375,7 +376,7 @@ func TestToolVersionsMatch(t *testing.T) {
 		if !ok {
 			t.Fatalf("templates/%s.yml: нет .platform-ci-go.variables", p)
 		}
-		if vars["PLATFORM_CI_TASK_VERSION"] != taskVersion {
+		if vars["PLATFORM_CI_TASK_VERSION"] != "v"+taskVersion {
 			t.Errorf("templates/%s.yml: PLATFORM_CI_TASK_VERSION %v, в workflow task-version %q", p, vars["PLATFORM_CI_TASK_VERSION"], taskVersion)
 		}
 	}

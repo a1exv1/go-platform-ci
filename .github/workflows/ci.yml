@@ -23,13 +23,13 @@ concurrency:
 
 env:
   GO_VERSION: "1.27.5" # renovate: datasource=golang-version depName=golang
-  NODE_VERSION: "24.24.0" # renovate: datasource=node-version depName=node
+  NODE_VERSION: "26.15.1" # renovate: datasource=node-version depName=node
   GOTOOLCHAIN: local
 
 jobs:
   lint-ci:
     name: lint-ci
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -57,7 +57,7 @@ jobs:
 
   workflows:
     name: workflows
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -79,7 +79,7 @@ jobs:
   # поэтому они вне тега integration и задачи integration адаптера (ADR 0003).
   renovate:
     name: renovate
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -146,6 +146,19 @@ jobs:
       schedule-only: ${{ inputs.simulate-schedule == true }}
       artifact-prefix: library-
 
+  # Модуль examples/ библиотеки-фикстуры (свой go.mod с replace ../ и свой Taskfile.yml): второй вызов
+  # go-library.yml, как у библиотек платформы с примерами (README, «Модуль examples/ в репозитории библиотеки»).
+  fixture-examples:
+    name: fixture-examples
+    uses: ./.github/workflows/go-library.yml
+    permissions:
+      contents: read
+      security-events: write
+    with:
+      working-directory: tests/go-library/examples
+      schedule-only: ${{ inputs.simulate-schedule == true }}
+      artifact-prefix: examples-
+
   # На push в main фикстура публикуется в ghcr.io/a1exv1/go-platform-ci/fixture-service с тегом
   # <ветка>-<SHA>; на теге vX.Y.Z (workflow_dispatch из release-ci.yml) — с тегом vX.Y.Z.
   fixture-service:
@@ -179,7 +192,7 @@ jobs:
     name: fixture-outputs
     if: github.event_name != 'workflow_dispatch' || !inputs.simulate-schedule
     needs: [fixture-service, fixture-upgrade]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: {}
     steps:
       - name: Выходы
@@ -208,7 +221,7 @@ jobs:
     name: contract
     if: github.event_name != 'workflow_dispatch' || !inputs.simulate-schedule
     needs: [fixture-library, fixture-service, fixture-upgrade]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -244,7 +257,7 @@ jobs:
   # модуль в подкаталоге): проверка, что hashFiles видит такие файлы после checkout.
   hashfiles:
     name: hashfiles
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     steps:
@@ -266,7 +279,7 @@ jobs:
   # проверяет internal/workflows), dist-check и release-publish --dry-run --assets-dir dist — без токена.
   dist-dry-run:
     name: dist-dry-run
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -291,7 +304,7 @@ jobs:
   release-assets:
     name: release-assets
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Холодная сборка четырёх платформ и скачивание модулей; go test ограничен 20 минутами.
     timeout-minutes: 30
     permissions:
@@ -318,8 +331,9 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-service, fixture-upgrade, fixture-outputs, contract, hashfiles, dist-dry-run, release-assets]
-    runs-on: ubuntu-24.04
+    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-examples, fixture-service, fixture-upgrade, fixture-outputs, contract, hashfiles, dist-dry-run, release-assets]
+    # Метка без версии (1 vCPU, контейнер; bash и jq есть): так же, как ci-ok потребителя в README.
+    runs-on: ubuntu-slim
     permissions: {}
     steps:
       - name: check results

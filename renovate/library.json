@@ -1,10 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Библиотеки платформы: go.mod не обновляется автоматически (минимальные версии зависимостей), уязвимости — исключение",
+  "description": "Библиотеки платформы: go.mod не обновляется автоматически (минимальные версии зависимостей), уязвимости — исключение. Любой go.mod репозитория, и модуля examples/ тоже: уязвимость поднимается в корне и examples одной веткой",
   "extends": ["./default"],
   "packageRules": [
     {
-      "matchFileNames": ["go.mod"],
+      "matchFileNames": ["**/go.mod"],
       "enabled": false
     }
   ],
