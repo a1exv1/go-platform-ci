@@ -4,7 +4,7 @@
 
 Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub и компоненты GitLab только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, а проекты на GitLab подключают компоненты из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` ([подключение](#подключение-на-gitlab)).
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.5.0`) или, на GitLab, ссылка компонента (`component: …@v0.5.0`), include Taskfile (`?ref=v0.5.0`) и пресет Renovate (`#v0.5.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.6.0`) или, на GitLab, ссылка компонента (`component: …@v0.6.0`), include Taskfile (`?ref=v0.6.0`) и пресет Renovate (`#v0.6.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
 Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), готовые бинарники инструментов и `platform-ci` из выпуска (v0.5) — в [ADR 0006](docs/adr/0006-platform-ci-release-binaries.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
@@ -46,13 +46,15 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.5.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.6.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
 ```
 
 Файл называется `ci.yml` и запускается по `push` в `main`: `release.yml` проверяет именно его запуски на коммите (имя меняется входом `ci-workflow`).
+
+Расписание — **ежедневно** (`17 4 * * *`), и в библиотеке, и в сервисе. По расписанию идёт только `vuln` (меньше минуты), а новая запись в базе уязвимостей Go касается уже выпущенного кода. При еженедельном запуске проект узнаёт о ней с опозданием до недели. Минута на 4:17 UTC, а не на 0:00, чтобы не попасть в пиковую очередь раннеров.
 
 ### `.github/workflows/release.yml`
 
@@ -71,7 +73,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.5.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.6.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -90,7 +92,7 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.5.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.6.0
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
@@ -157,7 +159,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.5.0"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.6.0"]
 }
 ```
 
@@ -214,6 +216,56 @@ CLAUDE.local.md
 
 Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт манифест `ci` (при необходимости — `.platform-tools.yaml`, см. [Инструменты и `platform-ci`](#инструменты-и-platform-ci)).
 
+## Модуль `examples/` в репозитории библиотеки
+
+Пример использования, которому нужны тяжёлые зависимости (connect, gRPC, драйвер очереди), выносится в отдельный модуль `examples/`: они не попадают в `go.mod` библиотеки. Модуль ссылается на библиотеку через `replace`:
+
+```text
+examples/go.mod        module <модуль библиотеки>/examples; replace <модуль библиотеки> => ../
+examples/Taskfile.yml  тот же include taskfiles/go.yml, что в корне, с тем же ?ref=
+```
+
+`examples/Taskfile.yml` повторяет корневой: `go.yml` по `?ref=` той же версии и, если нужно, свои задачи (например, `generate`). CI вызывает `go-library` второй раз — в каталоге `examples`:
+
+```yaml
+jobs:
+  library:
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.6.0
+    permissions:
+      contents: read
+      security-events: write
+
+  examples:
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.6.0
+    with:
+      working-directory: examples
+      artifact-prefix: examples- # имена артефактов двух вызовов не должны совпасть
+    permissions:
+      contents: read
+      security-events: write
+
+  ci-ok:
+    if: always()
+    needs: [library, examples]
+    runs-on: ubuntu-slim
+    permissions: {}
+    steps:
+      - env:
+          LIBRARY: ${{ needs.library.result }}
+          EXAMPLES: ${{ needs.examples.result }}
+        run: |
+          for r in "$LIBRARY" "$EXAMPLES"; do
+            test "$r" = success || test "$r" = skipped || exit 1
+          done
+```
+
+- `ci-ok` — единственная обязательная проверка ветки `main`. Она падает, если упал или отменён любой из двух вызовов. `skipped` допустим: по расписанию выполняется только `vuln`.
+- Модуль `examples/` проходит весь набор: `lint`, `test`, `test-integration`, `vuln`, `tidy-check`, `generate-check`, `version-check`. Тест полного цикла примера — условие выпуска: `release-check` ждёт все запуски `ci.yml` на коммите, и задача `examples` входит в тот же запуск.
+- Renovate (пресет `library`) читает `examples/go.mod` и `examples/Taskfile.yml`. Уязвимость поднимается в обоих `go.mod` одной веткой, `?ref=` обоих Taskfile — в PR группы `go-platform-ci`. Обычные обновления не открываются ни в корне, ни в `examples/`.
+- После ручной правки зависимостей корня запустите `task tidy` и в `examples/`. Иначе задача `examples` упадёт на `tidy-check` с подсказкой: «выполните `go mod tidy` в examples и закоммитьте go.mod и go.sum».
+- Кодогенерацию примера запускайте из `go:generate` (`//go:generate buf generate`): тогда `generate-check` проверяет свежесть сгенерированного кода, а `buf` берётся из манифеста ([Задачи Taskfile](#задачи-taskfile), `generate-check`).
+- На GitLab — то же: второе подключение компонента `go-library` со входами `working-directory: examples` и `artifact-prefix: examples-` (префикс входит и в имена задач).
+
 ## Подключение сервиса
 
 Всё как у библиотеки, но с `go-service.yml`, `taskfiles/service.yml` и пресетом `service`. Кроме того, в сервисе лежат `.go-arch-lint.yml`, `buf.yaml`, `.platform.yaml`, главный пакет в `./cmd/<имя>/` и workflow `platform-upgrade`.
@@ -239,7 +291,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.5.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.6.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -263,7 +315,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.5.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.6.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -279,10 +331,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.5.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.6.0
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.5.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.6.0
     flatten: true
 
 tasks: {}
@@ -304,7 +356,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.5.0
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.6.0
     permissions:
       contents: read
 ```
@@ -314,12 +366,13 @@ jobs:
 ### Остальное
 
 - `.golangci.local.yml`, `.gitignore`, `LICENSE` — как у библиотеки.
+- Сервис с testcontainers: `vuln` находит [GO-2026-6865](https://pkg.go.dev/vuln/GO-2026-6865) (паника на кадрах из двух блоков) в `github.com/klauspost/compress` до v1.20.2. Зависимость косвенная, через `github.com/moby/go-archive`. Пока testcontainers её не поднимет, закрепите исправленную версию в сервисе, например последнюю в линии 1.20: `go get github.com/klauspost/compress@v1.20.5 && go mod tidy`. Строка в `go.mod` остаётся `// indirect`. Когда testcontainers сам потребует v1.20.2 или новее, закрепление станет не нужно.
 - `renovate.json`:
 
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.5.0"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.6.0"]
   }
   ```
 
@@ -345,14 +398,14 @@ workflow:
     - when: always
 
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.5.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.6.0
 ```
 
 Сервис — вместо `go-library` (проверки библиотеки он уже включает):
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.5.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.6.0
     inputs:
       main-package: ./cmd/app
 ```
@@ -361,8 +414,8 @@ include:
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.5.0
-  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.5.0
+  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.6.0
+  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.6.0
 ```
 
 Правила подключения:

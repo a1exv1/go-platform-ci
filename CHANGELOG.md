@@ -26,6 +26,8 @@
 - `ci-install` после скачивания пишет `ci-install: platform-ci vX.Y.Z — скачан и проверен <os>/<arch>`.
 - `release-check`: статус CI — по всем запускам на коммите (раньше — по последнему). Хотя бы один неуспешный — отказ сразу; незавершённые — ожидание до `--ci-wait`, затем «дождитесь CI на <sha>: <url>». Проверка второго CI (GitLab) тоже учитывает все пайплайны на коммите и советует Retry в упавшем.
 - `release-check`: ошибка даты раздела CHANGELOG называет ожидаемую дату «сегодня по UTC», не по местному времени.
+- README: раздел «Модуль `examples/` в репозитории библиотеки»; расписание `vuln` — ежедневно, с обоснованием; GO-2026-6865 в сервисах с testcontainers; порядок выпуска — дата по UTC и ожидание CI; примеры закреплены на v0.6.0.
+- CHANGELOG 0.4.0, «Что сделать руками»: пункт про `.go/` в `.gitignore` помечен «Проекты на GitLab».
 
 ### Изменено (ломающее)
 
@@ -44,7 +46,9 @@
 - `httpserver`: строка `"semanticCommits": "enabled"` в `renovate.json` лишняя — это теперь умолчание пресета.
 - Исправить замечания линтера в `*_integration_test.go` и на `DefaultServeMux`, если они появились. `pg`: строка `run.build-tags: [integration]` в `.golangci.local.yml` лишняя (теперь в эталоне), её можно удалить.
 - `contextcheck` в конструкторе без контекста (`New` передаёт `context.Background()` в стороннюю библиотеку): `//nolint:contextcheck // <причина>`, исключения в эталоне нет (README, `.golangci.local.yml`).
-- `httpserver/examples`: генерация через `buf` проверяется, если запускается из `go:generate` (`//go:generate buf generate` в пакете модуля). Собственные задачи `generate-check` в `examples/Taskfile.yml` и пометку в ADR 0004 `httpserver` можно убрать.
+- `httpserver/examples`: запускать генерацию из `go:generate` (`//go:generate buf generate` в пакете модуля), тогда `generate-check` проверит свежесть `examples/gen/`. После этого и после удаления `customManagers` (выше) ADR 0004 `httpserver` закрыть пометкой «заменено».
+- `core`, `otelx`, `httpserver`: расписание `ci.yml` — ежедневно, `cron: "17 4 * * *"` (было `17 4 * * 1`), как в README и соглашениях платформы.
+- Сервисы с testcontainers: закрепить `github.com/klauspost/compress` не ниже v1.20.2, например v1.20.5 (GO-2026-6865, README, «Подключение сервиса» → «Остальное»).
 
 ## [0.5.0] - 2026-12-19
 
@@ -146,7 +150,7 @@
 - Проекты на GitLab: подключить компоненты ссылкой `component: gitlab.com/a1exv1/go-platform-ci/<имя>@vX.Y.Z` (README, «Подключение на GitLab»); `include: remote` не поддерживается.
 - Проекты на GitLab: задать в `.gitlab-ci.yml` блок `workflow:rules` против двойных пайплайнов ветки и MR (фрагмент — README, «Подключение на GitLab»); не заводить переменную CI `GITLAB_TOKEN` — с ней `release` действует от имени владельца токена.
 - Свой экземпляр GitLab: зеркало `ci` — по пути `a1exv1/go-platform-ci` (вложенное подключение `go-library` в `go-service` идёт на `$CI_SERVER_FQDN/a1exv1/go-platform-ci`).
-- `.gitignore`: добавить `.go/` (кеш модулей и сборки в компонентах GitLab).
+- Проекты на GitLab: в `.gitignore` добавить `.go/` (кеш модулей и сборки в компонентах GitLab).
 - Форк `ci`: задать `ALLOWED_REPOS` с адресом форка.
 
 ## [0.3.0] - 2026-12-18
