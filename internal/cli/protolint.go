@@ -34,7 +34,17 @@ func runProtoLint(ctx context.Context, args []string, env Env) int {
 		fail(env, cmd, "список .proto (git ls-files): %v", err)
 		return 2
 	}
-	hasProto := strings.TrimSpace(string(out)) != ""
+	// Индекс git может помнить файл, удалённый с диска без git rm: считаются только существующие.
+	hasProto := false
+	for _, f := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if f == "" {
+			continue
+		}
+		if _, err := os.Stat(f); err == nil {
+			hasProto = true
+			break
+		}
+	}
 	config := ""
 	for _, f := range bufConfigs {
 		_, err := os.Stat(f)

@@ -55,7 +55,8 @@ func TestProtoLintRunsBuf(t *testing.T) {
 		if withBuf {
 			write(t, ".", "buf.yaml", "version: v2\n")
 		}
-		stubProtoFiles(t, "api/a.proto\n")
+		write(t, ".", "a.proto", "syntax = \"proto3\";\n")
+		stubProtoFiles(t, "a.proto\n")
 		calls := stubTool(t, "", nil)
 		if code, _, stderr := run(t, nil, "proto-lint"); code != 0 {
 			t.Fatalf("код %d %s", code, stderr)
@@ -64,5 +65,16 @@ func TestProtoLintRunsBuf(t *testing.T) {
 		if len(*calls) != 1 || !slices.Equal((*calls)[0].args, want) {
 			t.Fatalf("%v", *calls)
 		}
+	}
+}
+
+// .proto удалён с диска без git rm: в индексе он есть, но сервис уже без proto — пропуск.
+func TestProtoLintDeletedFromDisk(t *testing.T) {
+	chdir(t, t.TempDir())
+	stubProtoFiles(t, "api/gone.proto\n")
+	calls := stubTool(t, "", nil)
+	code, stdout, _ := run(t, nil, "proto-lint")
+	if code != 0 || len(*calls) != 0 || !strings.Contains(stdout, "проверка пропущена") {
+		t.Fatalf("код %d, вызовы %v, %q", code, *calls, stdout)
 	}
 }

@@ -56,12 +56,18 @@ func Build(o Options) ([]byte, error) {
 	if r, _ := yamlmerge.Root(cfg); r == nil {
 		return nil, fmt.Errorf("%w %s: файл пуст", ErrInput, o.PlatformFile)
 	}
+	if err := noNull(cfg, o.PlatformFile); err != nil {
+		return nil, err
+	}
 	// В заголовке — имена файлов без каталога: результат не зависит от того, как переданы пути.
 	sources := filepath.Base(o.PlatformFile)
 	if o.Local != nil {
 		local, err := yamlmerge.Load(o.Local)
 		if err != nil {
 			return nil, fmt.Errorf("%w %s: %w", ErrInput, o.LocalFile, err)
+		}
+		if err := noNull(local, o.LocalFile); err != nil {
+			return nil, err
 		}
 		for _, sec := range uniqueSections {
 			if c := yamlmerge.Common(cfg, local, sec); len(c) > 0 {
@@ -88,4 +94,12 @@ func Build(o Options) ([]byte, error) {
 		return nil, fmt.Errorf("запись YAML: %w", err)
 	}
 	return b.Bytes(), nil
+}
+
+// noNull — null (в том числе пустое значение) запрещён: при слиянии он заменил бы раздел платформы целиком.
+func noNull(doc *yaml.Node, file string) error {
+	if p := yamlmerge.FindNull(doc, ""); p != "" {
+		return fmt.Errorf("%w %s: null у ключа %s (пустое значение — тоже null): уберите ключ или задайте значение", ErrInput, file, p)
+	}
+	return nil
 }

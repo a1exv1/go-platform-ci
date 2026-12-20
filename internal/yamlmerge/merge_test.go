@@ -126,3 +126,17 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("пустой файл: %v %v", r, err)
 	}
 }
+
+func TestFindNull(t *testing.T) {
+	for in, want := range map[string]string{
+		"a:\n  b: 1\n":      "",
+		"a:\n  b:\n":        "a.b",
+		"l: [1, ~]\n":       "l[1]",
+		"deps:\n":           "deps",
+		"a:\n  - x: null\n": "a[0].x",
+	} {
+		if got := FindNull(node(t, in), ""); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

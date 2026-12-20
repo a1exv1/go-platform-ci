@@ -31,7 +31,17 @@ func runArchConfig(_ context.Context, args []string, env Env) int {
 	if !ok {
 		return 2
 	}
+	cur, ok := readOptional(cmd, *out, env.Stderr)
+	if !ok {
+		return 2
+	}
+	generated := cur != nil && strings.HasPrefix(string(cur), archGenerated)
 	if p == nil {
+		if generated {
+			fmt.Fprintf(env.Stderr, "%s: %s собран arch-config, но %s нет: правила платформы устарели — верните %s или удалите %s\n",
+				cmd, *out, *platformFile, *platformFile, *out)
+			return 2
+		}
 		if l != nil {
 			fmt.Fprintf(env.Stderr, "%s: есть %s, но нет %s: файл автора дополняет файл платформы\n", cmd, *local, *platformFile)
 			return 2
@@ -39,11 +49,7 @@ func runArchConfig(_ context.Context, args []string, env Env) int {
 		fmt.Fprintf(env.Stderr, "%s: нет %s — используется %s как есть\n", cmd, *platformFile, *out)
 		return 0
 	}
-	cur, ok := readOptional(cmd, *out, env.Stderr)
-	if !ok {
-		return 2
-	}
-	if cur != nil && !strings.HasPrefix(string(cur), archGenerated) {
+	if cur != nil && !generated {
 		fmt.Fprintf(env.Stderr, "%s: %s не собран arch-config, а правила задаёт %s: перенесите свои правила в %s и удалите %s\n",
 			cmd, *out, *platformFile, *local, *out)
 		return 2

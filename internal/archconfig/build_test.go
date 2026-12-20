@@ -131,3 +131,17 @@ func TestBuildBadInput(t *testing.T) {
 		}
 	}
 }
+
+// null (в том числе пустое значение) в слое заменил бы раздел платформы целиком — ошибка с путём ключа.
+func TestBuildNull(t *testing.T) {
+	for _, o := range []Options{
+		{Platform: []byte(platform), Local: []byte("deps:\n")},
+		{Platform: []byte(platform), Local: []byte("components:\n  report: ~\n")},
+		{Platform: []byte(platform + "vendors:\n")},
+	} {
+		_, err := Build(o)
+		if !errors.Is(err, ErrInput) || !strings.Contains(err.Error(), "null") {
+			t.Fatalf("%q/%q: err = %v", o.Platform, o.Local, err)
+		}
+	}
+}

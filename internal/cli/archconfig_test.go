@@ -69,3 +69,13 @@ func TestArchConfigErrors(t *testing.T) {
 		})
 	}
 }
+
+// Собранный arch-config .go-arch-lint.yml без файла платформы — устаревший результат: ошибка, а не тихий запуск.
+func TestArchConfigStaleGenerated(t *testing.T) {
+	chdir(t, t.TempDir())
+	write(t, ".", ".go-arch-lint.yml", archGenerated+" v0.7.0 из .go-arch-lint.platform.yml. Не редактировать.\nversion: 3\n")
+	code, _, stderr := run(t, nil, "arch-config")
+	if code != 2 || !strings.Contains(stderr, "собран arch-config") {
+		t.Fatalf("код %d %q", code, stderr)
+	}
+}

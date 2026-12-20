@@ -202,7 +202,7 @@ func checkRuleNames(pl, local layer) error {
 	if pl.doc != nil {
 		rules := yamlmerge.Get(pl.doc, rulesPath...)
 		for _, k := range yamlmerge.Keys(pl.doc, rulesPath...) {
-			if strings.HasPrefix(k, PlatformRulePrefix) || isNull(yamlmerge.Get(rules, k)) {
+			if strings.HasPrefix(k, PlatformRulePrefix) || yamlmerge.IsNull(yamlmerge.Get(rules, k)) {
 				continue
 			}
 			return fmt.Errorf("%w %s: правило depguard %s: имена правил файла платформы — с префиксом %s (правила эталона он только отключает через null)",
@@ -228,7 +228,7 @@ func takeNulls(local *yaml.Node, file string) ([]string, error) {
 	if rules != nil && rules.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(rules.Content); i += 2 {
 			k, v := rules.Content[i], rules.Content[i+1]
-			if !isNull(v) {
+			if !yamlmerge.IsNull(v) {
 				continue
 			}
 			if !slices.Contains(AllowedRules, k.Value) {
@@ -240,40 +240,11 @@ func takeNulls(local *yaml.Node, file string) ([]string, error) {
 			yamlmerge.Remove(rules, n)
 		}
 	}
-	if p := findNull(local, ""); p != "" {
+	if p := yamlmerge.FindNull(local, ""); p != "" {
 		return nil, nullError(file, p)
 	}
 	slices.Sort(names)
 	return names, nil
-}
-
-func isNull(n *yaml.Node) bool { return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null" }
-
-// findNull — путь первого null в дереве или "".
-func findNull(n *yaml.Node, path string) string {
-	switch n.Kind {
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			p := strings.TrimPrefix(path+"."+n.Content[i].Value, ".")
-			if isNull(n.Content[i+1]) {
-				return p
-			}
-			if r := findNull(n.Content[i+1], p); r != "" {
-				return r
-			}
-		}
-	case yaml.SequenceNode:
-		for i, c := range n.Content {
-			p := fmt.Sprintf("%s[%d]", path, i)
-			if isNull(c) {
-				return p
-			}
-			if r := findNull(c, p); r != "" {
-				return r
-			}
-		}
-	}
-	return ""
 }
 
 func nullError(file, path string) error {

@@ -13,6 +13,7 @@ package yamlmerge
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -148,4 +149,43 @@ func Common(a, b *yaml.Node, path ...string) []string {
 		}
 	}
 	return out
+}
+
+// IsNull — узел null (в том числе пустое значение и ~).
+func IsNull(n *yaml.Node) bool {
+	return n != nil && n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null"
+}
+
+// FindNull — путь первого null в дереве (ключи через точку, элементы списков — [i]) или "".
+// null при слиянии заменил бы значение предыдущего слоя целиком.
+func FindNull(n *yaml.Node, path string) string {
+	switch n.Kind {
+	case yaml.DocumentNode:
+		for _, c := range n.Content {
+			if r := FindNull(c, path); r != "" {
+				return r
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			p := strings.TrimPrefix(path+"."+n.Content[i].Value, ".")
+			if IsNull(n.Content[i+1]) {
+				return p
+			}
+			if r := FindNull(n.Content[i+1], p); r != "" {
+				return r
+			}
+		}
+	case yaml.SequenceNode:
+		for i, c := range n.Content {
+			p := fmt.Sprintf("%s[%d]", path, i)
+			if IsNull(c) {
+				return p
+			}
+			if r := FindNull(c, p); r != "" {
+				return r
+			}
+		}
+	}
+	return ""
 }
