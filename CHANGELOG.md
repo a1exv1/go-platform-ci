@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+Находки потребителей v0.5.0. Renovate читает модули `examples/` и больше не выдаёт ошибок в панели. Линтер проверяет интеграционные тесты и запрещает `DefaultServeMux`. `generate-check` видит инструменты манифеста. `release-check` ждёт CI на коммите. Решения — в ADR 0007.
+
 ### Добавлено
 
 - Фикстура библиотеки с модулем `examples/` (`tests/go-library/examples`: свой `go.mod` с `replace ../` и свой `Taskfile.yml`) и задача `fixture-examples` в `ci.yml` — второй вызов `go-library.yml`, как у библиотек с примерами.
@@ -253,7 +257,8 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.0...v0.4.1
