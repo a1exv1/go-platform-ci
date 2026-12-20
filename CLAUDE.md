@@ -4,11 +4,11 @@
 - CLI `platform-ci` на Go (`cmd/platform-ci`, `internal/`): логика платформы, не зависящая от CI;
 - общие Taskfile-модули (`taskfiles/`);
 - компоненты GitLab CI/CD (`templates/`) и корневой `.gitlab-ci.yml` — самопроверка и релиз каталога в зеркале `gitlab.com/a1exv1/go-platform-ci`;
-- манифест инструментов и установщик бинарников — Go-пакет `toolset/` (`manifest.yaml`, встроен в CLI), подкоманда `platform-ci tool`; дополнение — `.platform-tools.yaml`;
+- манифест инструментов и установщик бинарников — Go-пакет `toolset/` (`manifest.yaml`, встроен в CLI), подкоманда `platform-ci tool`; дополнения — `.platform-tools.platform.yaml` (платформа) и `.platform-tools.yaml` (автор);
 - эталонная конфигурация golangci-lint в двух слоях — Go-пакет `golangci/` со встроенными YAML;
 - общие пресеты Renovate (`renovate/`);
 - адаптер GitHub Actions — переиспользуемые workflows (`.github/workflows/`), зеркалирование (`mirror.yml`);
-- фикстуры (`tests/`), интеграционные тесты на них (`internal/fixtures/`) и тест тонкости с проверками workflows (`internal/workflows/`).
+- фикстуры (`tests/`: библиотека, сервис и сервис без proto), интеграционные тесты на них (`internal/fixtures/`) и тест тонкости с проверками workflows (`internal/workflows/`).
 
 GitLab — не хостинг этого репозитория, а цель платформы: проекты на ней могут жить в GitLab. Поэтому логика — в CLI и Taskfile, CLI понимает окружение и адреса обоих хостингов, а workflows GitHub только организуют задачи (ADR 0009 шаблона).
 
@@ -23,7 +23,8 @@ GitLab — не хостинг этого репозитория, а цель п
 5. [docs/adr/0005-gitlab-adapter.md](docs/adr/0005-gitlab-adapter.md) — адаптер GitLab, зеркало, самопроверка и контрактный тест (v0.4).
 6. [docs/adr/0006-platform-ci-release-binaries.md](docs/adr/0006-platform-ci-release-binaries.md) — бинарники `platform-ci` из выпуска и доверие неизменяемому выпуску (v0.5); спецификация — [2026-12-19-ci-v0.5-tool-binaries-design.md](docs/superpowers/specs/2026-12-19-ci-v0.5-tool-binaries-design.md).
 7. [docs/adr/0007-v0.6-consumer-findings.md](docs/adr/0007-v0.6-consumer-findings.md) — находки потребителей v0.6: Renovate (пара Task, `examples/`, задержка выпусков), раннеры, проверки.
-8. Документы шаблона (источник — репозиторий `go-platform-template`, копий здесь нет): [conventions.md](https://github.com/a1exv1/go-platform-template/blob/main/docs/platform/conventions.md), ADR [0007](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0007-contracts-vs-golden-path.md) (контракты и золотой путь), [0008](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0008-library-delivery.md) (доставка библиотек), [0009](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0009-ci-portable-layers.md) (переносимые слои CI). При расхождении с ними по устройству `ci` верны спецификации и ADR этого репозитория.
+8. [docs/adr/0008-v0.7-service-without-proto.md](docs/adr/0008-v0.7-service-without-proto.md) — сервис без proto (`proto-lint`), общая задача `generate`, файлы платформы и автора (`.golangci.platform.yml`, `.platform-tools.platform.yaml`, `arch-config`), общее слияние YAML (v0.7).
+9. Документы шаблона (источник — репозиторий `go-platform-template`, копий здесь нет): [conventions.md](https://github.com/a1exv1/go-platform-template/blob/main/docs/platform/conventions.md), ADR [0007](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0007-contracts-vs-golden-path.md) (контракты и золотой путь), [0008](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0008-library-delivery.md) (доставка библиотек), [0009](https://github.com/a1exv1/go-platform-template/blob/main/docs/adr/0009-ci-portable-layers.md) (переносимые слои CI). При расхождении с ними по устройству `ci` верны спецификации и ADR этого репозитория.
 
 ## Правила работы
 

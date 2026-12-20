@@ -1,6 +1,7 @@
 package lintconfig
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -281,5 +282,109 @@ func TestBuildForbidDefaultServeMux(t *testing.T) {
 	if r.Pattern != `^http\.(DefaultServeMux|Handle|HandleFunc|ListenAndServe|ListenAndServeTLS)$` || r.Pkg != `^net/http$` ||
 		!strings.Contains(r.Msg, "pprof") {
 		t.Fatalf("правило forbidigo: %+v", r)
+	}
+}
+
+const (
+	platformRule = "linters:\n  settings:\n    depguard:\n      rules:\n        platform-x:\n          deny:\n            - pkg: example.com/p\n              desc: платформа\n"
+	localRule    = "linters:\n  settings:\n    depguard:\n      rules:\n        local-y:\n          deny:\n            - pkg: example.com/l\n              desc: автор\n"
+)
+
+func buildLayers(t *testing.T, platform, local, module string) ([]byte, []string, error) {
+	t.Helper()
+	o := Options{ModulePath: module, PlatformPrefix: platformPrefix, Version: "v9.9.9"}
+	if platform != "" {
+		o.Platform = []byte(platform)
+	}
+	if local != "" {
+		o.Local = []byte(local)
+	}
+	return Build(o)
+}
+
+// Слои: эталон → платформа → автор; правила всех трёх в результате, заголовок называет оба файла.
+func TestBuildPlatformLayer(t *testing.T) {
+	out, _, err := buildLayers(t, platformRule, localRule, "example.com/svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rules(t, out); !slices.Contains(got, "platform-x") || !slices.Contains(got, "local-y") || !slices.Contains(got, "hygiene") {
+		t.Fatalf("правила %v", got)
+	}
+	if !strings.Contains(strings.SplitN(string(out), "\n", 2)[0], ".golangci.platform.yml и .golangci.local.yml") {
+		t.Fatalf("заголовок: %q", strings.SplitN(string(out), "\n", 2)[0])
+	}
+}
+
+// Порядок слоёв: скаляр автора перекрывает скаляр платформы, а тот — эталон; списки дописываются по порядку.
+func TestBuildLayerOrder(t *testing.T) {
+	out, _, err := buildLayers(t,
+		"run:\n  timeout: 7m\nlinters:\n  enable: [misspell]\n",
+		"run:\n  timeout: 9m\nlinters:\n  enable: [godot]\n", "example.com/svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "timeout: 9m") || strings.Contains(s, "timeout: 7m") {
+		t.Fatalf("скаляр автора не перекрыл платформу:\n%s", s)
+	}
+	if i, j := strings.Index(s, "- misspell"), strings.Index(s, "- godot"); i < 0 || j < 0 || i > j {
+		t.Fatalf("списки: платформа, затем автор:\n%s", s)
+	}
+}
+
+func TestBuildPlatformRulePrefix(t *testing.T) {
+	_, _, err := buildLayers(t, strings.Replace(platformRule, "platform-x", "my-x", 1), "", "example.com/svc")
+	if !errors.Is(err, ErrInput) || !strings.Contains(err.Error(), ".golangci.platform.yml") || !strings.Contains(err.Error(), "platform-") || !strings.Contains(err.Error(), "my-x") {
+		t.Fatalf("err = %v", err)
+	}
+	// Правило эталона в файле платформы — тоже не platform-*: перекрывать эталон платформа не может.
+	_, _, err = buildLayers(t, "linters:\n  settings:\n    depguard:\n      rules:\n        hygiene:\n          files: [x]\n", "", "example.com/svc")
+	if !errors.Is(err, ErrInput) || !strings.Contains(err.Error(), "hygiene") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Одно имя правила в файле платформы и в файле автора — понятная ошибка с именем и обоими файлами.
+func TestBuildLayerConflict(t *testing.T) {
+	_, _, err := buildLayers(t, platformRule, strings.Replace(localRule, "local-y", "platform-x", 1), "example.com/svc")
+	if !errors.Is(err, ErrInput) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, s := range []string{"platform-x", ".golangci.platform.yml", ".golangci.local.yml"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Fatalf("в ошибке нет %q: %v", s, err)
+		}
+	}
+	// Префикс platform- в файле автора занят и без совпадения.
+	_, _, err = buildLayers(t, "", strings.Replace(localRule, "local-y", "platform-z", 1), "example.com/svc")
+	if !errors.Is(err, ErrInput) || !strings.Contains(err.Error(), "platform-z") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// null в файле платформы отключает правило профиля так же, как в файле автора; модулю платформы — нельзя.
+func TestBuildPlatformNull(t *testing.T) {
+	null := "linters:\n  settings:\n    depguard:\n      rules:\n        golden-grpc: null\n"
+	out, disabled, err := buildLayers(t, null, localRule, "example.com/svc")
+	if err != nil || !slices.Equal(disabled, []string{"golden-grpc"}) {
+		t.Fatalf("err=%v disabled=%v", err, disabled)
+	}
+	if got := rules(t, out); slices.Contains(got, "golden-grpc") {
+		t.Fatalf("правила %v", got)
+	}
+	if _, _, err := buildLayers(t, null, "", "github.com/a1exv1/go-platform-core"); err == nil || !strings.Contains(err.Error(), ".golangci.platform.yml") {
+		t.Fatalf("err = %v", err)
+	}
+	_, _, err = buildLayers(t, "run:\n  timeout: null\n", "", "example.com/svc")
+	if !errors.Is(err, ErrInput) || !strings.Contains(err.Error(), ".golangci.platform.yml") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBadPlatformYAML(t *testing.T) {
+	_, _, err := buildLayers(t, "linters: [\n", "", "example.com/svc")
+	if !errors.Is(err, ErrInput) || !strings.Contains(err.Error(), ".golangci.platform.yml") {
+		t.Fatalf("err = %v", err)
 	}
 }

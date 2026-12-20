@@ -1,0 +1,13 @@
+# Файл платформы для golangci-lint (пишет генератор шаблона): слой между эталоном platform-ci
+# и .golangci.local.yml. Имена правил depguard — с префиксом platform-.
+linters:
+  settings:
+    depguard:
+      rules:
+        platform-domain-no-http:
+          files:
+            - "**/internal/domain/*.go"
+            - "!$test"
+          deny:
+            - pkg: net/http
+              desc: домен не зависит от транспорта

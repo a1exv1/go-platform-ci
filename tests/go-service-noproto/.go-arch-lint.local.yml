@@ -1,0 +1,9 @@
+# Файл автора сервиса: свой компонент report и зависимости поверх файла платформы
+# (словари — вглубь, списки дописываются; имена компонентов платформы не переопределяются).
+components:
+  report: { in: internal/report }
+deps:
+  main:
+    mayDependOn: [report]
+  report:
+    mayDependOn: [domain]

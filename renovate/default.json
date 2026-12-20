@@ -50,11 +50,11 @@
       "datasourceTemplate": "github-release-attachments"
     },
     {
-      "description": "Манифест инструментов (toolset/manifest.yaml) и дополнение потребителя (.platform-tools.yaml). Пара: строка version с маркером `# renovate-pair:` и сразу за ней checksums_sha256 (sha256 файла сумм выпуска) — одно обновление меняет оба значения (currentDigest). Запись только из исходников: version с маркером `# renovate: datasource=go` (другие datasource этот менеджер не берёт). Строка между version и checksums_sha256 ломает пару, тест это ловит",
+      "description": "Манифест инструментов (toolset/manifest.yaml) и дополнения потребителя: файл платформы (.platform-tools.platform.yaml) и файл автора (.platform-tools.yaml). Пара: строка version с маркером `# renovate-pair:` и сразу за ней checksums_sha256 (sha256 файла сумм выпуска) — одно обновление меняет оба значения (currentDigest). Запись только из исходников: version с маркером `# renovate: datasource=go` (другие datasource этот менеджер не берёт). Строка между version и checksums_sha256 ломает пару, тест это ловит",
       "customType": "regex",
       "managerFilePatterns": [
         "/^toolset/manifest\\.ya?ml$/",
-        "/(^|/)\\.platform-tools\\.ya?ml$/"
+        "/(^|/)\\.platform-tools(\\.platform)?\\.ya?ml$/"
       ],
       "matchStrings": [
         "(?:^|\\n)[ \\t]*version:\\s*[\"']?(?<currentValue>[^\"'\\s#]+)[\"']?\\s*#\\s*renovate-pair:\\s*datasource=(?<datasource>github-release-attachments)\\s+depName=(?<depName>\\S+)[ \\t]*\\n[ \\t]*checksums_sha256:\\s*[\"']?(?<currentDigest>[0-9a-f]{64})[\"']?",

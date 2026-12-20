@@ -42,6 +42,10 @@ func makeCopy(t *testing.T, name string) string {
 	src := filepath.Join(root, "tests", name)
 	dst := t.TempDir()
 	skip := map[string]bool{".golangci.yml": true}
+	// Собранный arch-config .go-arch-lint.yml (есть файл платформы) — результат задачи, а не исходник фикстуры.
+	if fileExists(filepath.Join(src, ".go-arch-lint.platform.yml")) {
+		skip[".go-arch-lint.yml"] = true
+	}
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

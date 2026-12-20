@@ -175,6 +175,23 @@ jobs:
       schedule-only: ${{ inputs.simulate-schedule == true }}
       artifact-prefix: service-
 
+  # Сервис без proto, как его собирает генератор шаблона: нет buf.yaml и .proto, файлы платформы
+  # (.golangci.platform.yml, .platform-tools.platform.yaml, .go-arch-lint.platform.yml) и автора поверх них.
+  # Весь go-service.yml, включая proto (пропуск) и arch-lint (arch-config); образ только собирается.
+  fixture-service-noproto:
+    name: fixture-service-noproto
+    uses: ./.github/workflows/go-service.yml
+    permissions:
+      contents: read
+      security-events: write
+      packages: write
+    with:
+      working-directory: tests/go-service-noproto
+      buildinfo-package: github.com/a1exv1/go-platform-ci/tests/go-service-noproto/internal/buildinfo
+      publish: false
+      schedule-only: ${{ inputs.simulate-schedule == true }}
+      artifact-prefix: noproto-
+
   # Шаблона на GitHub ещё нет, поэтому template-url — сам go-platform-ci: у него есть теги vX.Y.Z,
   # а в .platform.yaml фикстуры — v0.1.0, значит ожидается upgrade=true.
   fixture-upgrade:
@@ -331,7 +348,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-examples, fixture-service, fixture-upgrade, fixture-outputs, contract, hashfiles, dist-dry-run, release-assets]
+    needs: [lint-ci, workflows, renovate, root, fixture-library, fixture-examples, fixture-service, fixture-service-noproto, fixture-upgrade, fixture-outputs, contract, hashfiles, dist-dry-run, release-assets]
     # Метка без версии (1 vCPU, контейнер; bash и jq есть): так же, как ci-ok потребителя в README.
     runs-on: ubuntu-slim
     permissions: {}

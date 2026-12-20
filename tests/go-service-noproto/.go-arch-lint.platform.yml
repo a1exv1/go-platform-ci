@@ -1,0 +1,19 @@
+# Файл платформы (пишет генератор шаблона, перезаписывается при обновлении каркаса):
+# domain ни от чего не зависит, app — только от domain. platform-ci arch-config сливает его
+# с .go-arch-lint.local.yml в .go-arch-lint.yml (не коммитится).
+version: 3
+workdir: .
+allow:
+  depOnAnyVendor: false
+excludeFiles:
+  - "^.*_test\\.go$"
+components:
+  main: { in: cmd/* }
+  buildinfo: { in: internal/buildinfo }
+  domain: { in: internal/domain }
+  app: { in: internal/app }
+deps:
+  main:
+    mayDependOn: [app, buildinfo, domain]
+  app:
+    mayDependOn: [domain]

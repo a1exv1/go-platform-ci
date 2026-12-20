@@ -4,9 +4,9 @@
 
 Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub и компоненты GitLab только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, а проекты на GitLab подключают компоненты из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` ([подключение](#подключение-на-gitlab)).
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.6.0`) или, на GitLab, ссылка компонента (`component: …@v0.6.0`), include Taskfile (`?ref=v0.6.0`) и пресет Renovate (`#v0.6.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.7.0`) или, на GitLab, ссылка компонента (`component: …@v0.7.0`), include Taskfile (`?ref=v0.7.0`) и пресет Renovate (`#v0.7.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
-Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), готовые бинарники инструментов и `platform-ci` из выпуска (v0.5) — в [ADR 0006](docs/adr/0006-platform-ci-release-binaries.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
+Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), готовые бинарники инструментов и `platform-ci` из выпуска (v0.5) — в [ADR 0006](docs/adr/0006-platform-ci-release-binaries.md), находки потребителей v0.6 — в [ADR 0007](docs/adr/0007-v0.6-consumer-findings.md), сервис без proto, общая `generate` и файлы платформы и автора (v0.7) — в [ADR 0008](docs/adr/0008-v0.7-service-without-proto.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
 | Каталог | Что внутри |
 |---|---|
@@ -22,7 +22,7 @@
 | `internal/workflows/` | тест тонкости адаптера, статический контрактный тест двух адаптеров, проверки workflows и компонентов |
 | `internal/contract/`, `internal/mirror/`, `internal/cmd/mirror/` | сверка `.ci-out/` с эталоном `tests/ci-out.golden`; отправка в зеркало и сверка тега |
 | `.platform-tools.yaml` | дополнение манифеста инструментов самого `ci` (actionlint) |
-| `tests/` | фикстуры: библиотека `go-library` и сервис `go-service` |
+| `tests/` | фикстуры: библиотека `go-library`, сервис `go-service` и сервис без proto `go-service-noproto` (файлы платформы и автора, как у генератора шаблона) |
 
 ## Подключение библиотеки
 
@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.6.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.7.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -73,7 +73,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.6.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.7.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -92,7 +92,7 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.6.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.7.0
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
@@ -159,7 +159,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.6.0"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.7.0"]
 }
 ```
 
@@ -194,6 +194,7 @@ go.work.sum
 .ci-out/
 .go/
 .golangci.yml
+.go-arch-lint.yml
 
 # Локальное окружение и секреты
 .env
@@ -212,7 +213,7 @@ CLAUDE.local.md
 
 Блок копируется без изменений; своё добавляется только в последний раздел «Локальное для репозитория» (у `ci` там `dist/`). Строки `/*.test`, `/*.out`, `/*.prof` привязаны к корню намеренно: файлы с такими расширениями в подкаталогах (например, тестовые данные `coverage.out`) могут отслеживаться.
 
-Каталоги общего CI: `.bin/` — `platform-ci`, golangci-lint и каталог инструментов `.bin/tools`, `.golangci.yml` — результат `lint-config`, `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile, `.go/` — кеш модулей и сборки Go в компонентах GitLab (`GOMODCACHE`, `GOCACHE` в каталоге проекта; задачи его не видят). Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
+Каталоги общего CI: `.bin/` — `platform-ci`, golangci-lint и каталог инструментов `.bin/tools`, `.golangci.yml` — результат `lint-config`, `.go-arch-lint.yml` — результат `arch-config` у сервиса из генератора (отслеживаемый `.go-arch-lint.yml` сервиса без генератора эта строка не скрывает, см. [два источника настроек](#два-источника-настроек-платформа-и-автор)), `.ci-out/` — отчёты и значения задач ([контракт](#контракт-ci-out)), `.task/` — кеш удалённых Taskfile, `.go/` — кеш модулей и сборки Go в компонентах GitLab (`GOMODCACHE`, `GOCACHE` в каталоге проекта; задачи его не видят). Строки `coverage.out`, `report.xml` и `golangci.sarif` прежних версий больше не нужны.
 
 Ещё нужен `LICENSE` (MIT). `tools/go.mod` не нужен: версии инструментов задаёт манифест `ci` (при необходимости — `.platform-tools.yaml`, см. [Инструменты и `platform-ci`](#инструменты-и-platform-ci)).
 
@@ -230,13 +231,13 @@ examples/Taskfile.yml  тот же include taskfiles/go.yml, что в корн�
 ```yaml
 jobs:
   library:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.6.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.7.0
     permissions:
       contents: read
       security-events: write
 
   examples:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.6.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.7.0
     with:
       working-directory: examples
       artifact-prefix: examples- # имена артефактов двух вызовов не должны совпасть
@@ -268,7 +269,13 @@ jobs:
 
 ## Подключение сервиса
 
-Всё как у библиотеки, но с `go-service.yml`, `taskfiles/service.yml` и пресетом `service`. Кроме того, в сервисе лежат `.go-arch-lint.yml`, `buf.yaml`, `.platform.yaml`, главный пакет в `./cmd/<имя>/` и workflow `platform-upgrade`.
+Всё как у библиотеки, но с `go-service.yml`, `taskfiles/service.yml` и пресетом `service`. Кроме файлов библиотеки, сервису обязательны:
+
+- главный пакет в `./cmd/<имя>/` (или вход `main-package`);
+- архитектурные правила: `.go-arch-lint.yml` или, у сервиса из генератора шаблона, `.go-arch-lint.platform.yml` (+ необязательный `.go-arch-lint.local.yml`, [два источника настроек](#два-источника-настроек-платформа-и-автор));
+- `.platform.yaml` — для `platform-upgrade`, если workflow подключён.
+
+`buf.yaml` и `.proto` — только у сервиса с proto. Сервис без proto (нет ни одного `.proto` и нет `buf.yaml`) проходит задачу `proto`: `proto-lint` и `proto-breaking` пропускаются со строкой. `buf.yaml` без единого `.proto` — ошибка конфигурации: удалите `buf.yaml` или добавьте `.proto`. Пример — фикстура `tests/go-service-noproto`.
 
 ### `.github/workflows/ci.yml`
 
@@ -291,7 +298,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.6.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.7.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -315,7 +322,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.6.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.7.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -331,10 +338,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.6.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.7.0
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.6.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.7.0
     flatten: true
 
 tasks: {}
@@ -356,7 +363,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.6.0
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.7.0
     permissions:
       contents: read
 ```
@@ -372,12 +379,38 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.6.0"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.7.0"]
   }
   ```
 
 - `.platform.yaml` — верхнеуровневая строка `template: vX.Y.Z` (версия шаблона, из которого создан сервис).
 - Пакет версии сборки: по умолчанию ldflags пишут версию и коммит в переменные `version` и `commit` пакета `github.com/a1exv1/go-platform-core/buildinfo`. Другой пакет задаётся входом `buildinfo-package`.
+
+## Два источника настроек: платформа и автор
+
+Генератор шаблона собирает часть файлов сервиса из частей возможностей. Такие файлы — **файлы платформы**: при обновлении каркаса их перезаписывают. Свои правила автор сервиса держит в **файле автора** поверх них. Оба файла необязательны и коммитятся.
+
+| Что | Файл платформы | Файл автора | Результат |
+|---|---|---|---|
+| golangci-lint (`lint-config`) | `.golangci.platform.yml` | `.golangci.local.yml` | `.golangci.yml` (не коммитится) |
+| инструменты (`tool`) | `.platform-tools.platform.yaml` | `.platform-tools.yaml` | итоговый манифест в памяти (`tool list`) |
+| go-arch-lint (`arch-config`) | `.go-arch-lint.platform.yml` | `.go-arch-lint.local.yml` | `.go-arch-lint.yml` (не коммитится) |
+
+Порядок слоёв — эталон (или встроенный манифест) → платформа → автор. Слияние YAML у `lint-config` и `arch-config` одно (`internal/yamlmerge`):
+
+- словарь со словарём сливается вглубь;
+- список со списком: элементы следующего слоя дописываются в конец, повторы не убираются;
+- скаляр (и смена типа) перекрывается значением следующего слоя.
+
+Конфликты имён дают ошибку (код 2) с именем и обоими файлами:
+
+- `lint-config`: правила depguard файла платформы — только `platform-*`; правила эталона он только отключает через `null` (по тем же правилам, что файл автора). У автора префикс `platform-` занят, его правила — `local-*`. Одно имя в двух файлах — ошибка.
+- `arch-config`: имена в `components` и `vendors` файла автора не совпадают с именами платформы. `deps` компонента платформы автор дописывает (списки `mayDependOn`, `canUse` растут). `version` задаёт только файл платформы.
+- `tool`: запись автора с тем же `name` перекрывает запись платформы целиком; повтор `name` внутри одного файла — ошибка.
+
+`arch-config` без `.go-arch-lint.platform.yml` ничего не делает: сервис без генератора держит свой `.go-arch-lint.yml`, как раньше. `.go-arch-lint.yml`, собранный `arch-config`, начинается со строки `# Сгенерировано platform-ci arch-config`. Свой файл без этой строки при наличии файла платформы `arch-config` не перезаписывает, а падает с подсказкой. `.go-arch-lint.local.yml` без файла платформы — тоже ошибка.
+
+Строка `.go-arch-lint.yml` в эталоне [`.gitignore`](#gitignore) нужна сервису из генератора: собранный файл не коммитится. Сервису без генератора она не мешает: `.gitignore` не скрывает отслеживаемые файлы, правки `.go-arch-lint.yml` видны в `git status` и коммитятся как обычно. Новый `.go-arch-lint.yml` в таком сервисе добавляется один раз через `git add -f .go-arch-lint.yml`.
 
 ## Подключение на GitLab
 
@@ -398,14 +431,14 @@ workflow:
     - when: always
 
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.6.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.7.0
 ```
 
 Сервис — вместо `go-library` (проверки библиотеки он уже включает):
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.6.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.7.0
     inputs:
       main-package: ./cmd/app
 ```
@@ -414,8 +447,8 @@ include:
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.6.0
-  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.6.0
+  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.7.0
+  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.7.0
 ```
 
 Правила подключения:
@@ -577,7 +610,8 @@ testcontainers запускает служебный контейнер ryuk, к
 
 | Подкоманда | Что делает |
 |---|---|
-| `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` |
+| `lint-config` | собирает `.golangci.yml` из встроенного эталона, `.golangci.platform.yml` (флаг `-platform`) и `.golangci.local.yml` (флаг `-local`) — в этом порядке ([два источника настроек](#два-источника-настроек-платформа-и-автор)) |
+| `arch-config` | собирает `.go-arch-lint.yml` из `.go-arch-lint.platform.yml` и необязательного `.go-arch-lint.local.yml`; нет файла платформы — ничего не делает |
 | `version-check` | сверяет версию вызванного адаптера CI с `?ref=` include общих Taskfile; ссылка — `job.workflow_ref` GitHub или ссылка компонента GitLab (`<сервер>/<путь>/<компонент>@<тег, SHA или ветка>`) |
 | `release-check` | проверка перед выпуском: ветка не ушла вперёд, CHANGELOG, теги (`git ls-remote`), запуск CI на коммите, модуль в `proxy.golang.org` по SHA (вне CI — `HEAD` рабочей копии) |
 | `release-publish` | повторная проверка тегов и CHANGELOG, тег и релиз через API хостинга, контроль, что тег указывает на проверенный коммит; `--dry-run` — только показать; `--assets-dir` — вложения выпуска (GitHub: черновик, загрузка, публикация; на GitLab — ошибка) |
@@ -586,6 +620,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `test-report` | сводка Markdown и Cobertura по JUnit и профилю покрытия; строка `total:` |
 | `image` | сборка образа ko: версия, репозиторий, метки OCI, `image.env` |
 | `registry-login` | вход во встроенный реестр GitLab через `ko login`: `CI_REGISTRY`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`; пароль только через stdin, из вывода вычищается |
+| `proto-lint` | `buf lint`; нет ни одного `.proto` и нет `buf.yaml` — пропуск со строкой, `buf.yaml` без `.proto` — ошибка |
 | `proto-breaking` | `buf breaking` против целевой ветки PR/MR (вне CI — локальной ветки) |
 | `tool` | инструменты из манифеста: `run`, `install`, `path`, `list`, `shims` ([Инструменты и `platform-ci`](#инструменты-и-platform-ci)) |
 | `env` | окружение CI строками `KEY=value` |
@@ -625,7 +660,7 @@ testcontainers запускает служебный контейнер ryuk, к
 .bin/platform-ci tool shims --out .bin/tool-shims # обёртки «<имя> → tool run <имя>» для PATH (generate-check)
 ```
 
-`tool shims` ничего не скачивает: обёртка вызывает `tool run` с абсолютными путями манифеста, дополнения и каталога, и инструмент ставится при первом вызове. Обёртки инструментов, которых больше нет в манифесте, удаляются, другие файлы каталога не трогаются. `ci-install` после скачивания пишет строку `ci-install: platform-ci vX.Y.Z — скачан и проверен <os>/<arch>`, как `tool` для инструментов.
+`tool shims` ничего не скачивает: обёртка вызывает `tool run` с абсолютными путями манифеста, обоих дополнений и каталога, и инструмент ставится при первом вызове. Обёртки инструментов, которых больше нет в манифесте, удаляются, другие файлы каталога не трогаются. `ci-install` после скачивания пишет строку `ci-install: platform-ci vX.Y.Z — скачан и проверен <os>/<arch>`, как `tool` для инструментов.
 
 Коды выхода: 0 — успех (`run` — код инструмента), 1 — скачивание не удалось, хеш не совпал, вложения нет в файле сумм, `path` для инструмента только из исходников, 2 — неверные аргументы, неизвестный инструмент, ошибка манифеста или дополнения. Если github.com недоступен, ошибка называет файл, адрес и ответ сервера.
 
@@ -643,6 +678,8 @@ tools:
     go_package: gotest.tools/gotestsum
 ```
 
+**`.platform-tools.platform.yaml`** — второе необязательное дополнение того же формата, файл платформы ([два источника настроек](#два-источника-настроек-платформа-и-автор)). Порядок: встроенный манифест → `.platform-tools.platform.yaml` → `.platform-tools.yaml`. Запись автора с тем же `name` перекрывает запись платформы целиком; повтор `name` внутри одного файла — ошибка (код 2). `tool list` в колонке «ИСТОЧНИК» пишет `встроенный`, `платформа` или `дополнение`. Пути меняются общими флагами `--platform-overlay` и `--overlay`. Renovate (пресет `default`) обновляет пары в обоих файлах.
+
 Для отладки `tool run --version V <имя>` запускает ту же версию через `go run` (хеша нет, строка в логе называет причину). Постоянное перекрытие версии — только записью в `.platform-tools.yaml`.
 
 **Требование к сети:** исходящий доступ к `github.com` и CDN вложений выпусков (раньше хватало `proxy.golang.org`). Режима «только из исходников» нет.
@@ -657,7 +694,7 @@ tools:
 |---|---|
 | `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`: текст в stdout, `.ci-out/lint.sarif` и `.ci-out/lint.codeclimate.json` за один запуск; `LINT_ARGS` дописываются к команде |
 | `lint-install` | `platform-ci tool install golangci-lint` (версия и хеш — манифест), затем жёсткая ссылка (при неудаче — копия) `./.bin/golangci-lint`: путь постоянный, на нём ключ кеша golangci-lint в адаптерах |
-| `lint-config` | собирает `.golangci.yml` из встроенного эталона и `.golangci.local.yml` (`platform-ci lint-config`, без сети) |
+| `lint-config` | собирает `.golangci.yml` из встроенного эталона, `.golangci.platform.yml` и `.golangci.local.yml` (`platform-ci lint-config`, без сети; файлов может не быть) |
 | `ci-install` | ставит `platform-ci` в `./.bin`: при удалённом include и `?ref=` вида `vX.Y.Z` — бинарник из выпуска `ci` того же тега (`checksums.txt` и `platform-ci_<os>_<arch>`, сверка sha256; любой сбой — ошибка, `go install` не вызывается); ссылка не тег или платформа вне `linux`/`darwin` × `amd64`/`arm64` — `go install` с записью в логе; при локальном include — `go build` из рабочей копии; один раз за запуск `task`, запись атомарная |
 | `version-check` | `platform-ci version-check`: версия вызванного адаптера CI = `?ref=` include общих Taskfile; переменные `WORKFLOW_REF`, `WORKFLOW_SHA` (обязательны), `ALLOWED_REPOS` (по умолчанию `CI_REPOS` — адреса `ci` на GitHub и в зеркале GitLab) |
 | `release-check` | `platform-ci release-check`: ветка `BRANCH` на сервере не ушла вперёд, CHANGELOG, теги (`git ls-remote`), все запуски `CI_WORKFLOW` на коммите успешны (незавершённые ждёт до 10 минут), модуль в `proxy.golang.org` по SHA; переменные `VERSION` (обязательна), `BRANCH` (`main`), `CI_WORKFLOW` (пусто — без проверки CI), `SHA`, `REPO_URL`, `TAGS_FILE`, `RELEASE_PROXY_CHECK` |
@@ -669,7 +706,8 @@ tools:
 | `vuln` | govulncheck (из исходников, `go run`) по модулю (и по `tools/go.mod`, если есть); код 3 при находке |
 | `tidy` | `go mod tidy` (и в `tools/`, если есть) |
 | `tidy-check` | `go mod tidy -diff`: падает, если tidy что-то меняет, с подсказкой «выполните `go mod tidy` в <каталог> и закоммитьте go.mod и go.sum» (каталог модуля от корня репозитория) |
-| `generate-check` | `go generate ./...`, затем падает, если изменились отслеживаемые файлы или появились новые. Инструменты манифеста доступны командам `go:generate` по имени (`//go:generate buf generate`): обёртки `platform-ci tool shims` в `.bin/tool-shims` стоят первыми в `PATH`, версия — из манифеста и `.platform-tools.yaml`, скачивание — при первом вызове |
+| `generate` | `go generate ./...`. Инструменты манифеста доступны командам `go:generate` по имени (`//go:generate buf generate`): обёртки `platform-ci tool shims` в `.bin/tool-shims` стоят первыми в `PATH`, версия — из манифеста и дополнений, скачивание — при первом вызове |
+| `generate-check` | задача `generate`, затем падает, если изменились отслеживаемые файлы или появились новые (`.bin/` и `.go/` не считаются) |
 | `deps-outdated` | какие зависимости можно обновить (`go list -m -u all`) |
 | `has-integration` | печатает `true`/`false` — есть ли `*_integration_test.go` — и пишет `.ci-out/integration.env`; код всегда 0 |
 
@@ -687,12 +725,14 @@ tools:
 
 Задачи выполняются с `GOTOOLCHAIN=local`. Инструменты запускаются через `platform-ci tool run` из готовых бинарников (исключение — govulncheck: `go run`, у него нет выпусков с вложениями); версии и хеши лежат в манифесте `ci`, их поднимает Renovate, потребитель получает их с новой версией `ci`. Переменных вида `*_VERSION` для инструментов нет: версию меняет запись в `.platform-tools.yaml` ([Инструменты и `platform-ci`](#инструменты-и-platform-ci)). Переменные передаются в командной строке: `task lint GOIMPORTS_LOCAL_PREFIX=example.com`.
 
+Своя задача с именем общей (например, `generate`) в `Taskfile.yml` рядом с include `flatten: true` — ошибка Task `Found multiple tasks (generate) included by "go"`. Удалите свою задачу или исключите общую: `excludes: [generate]` в include. С `excludes` общие задачи, которые вызывают `generate` (`generate-check`), вызывают вашу.
+
 ### `taskfiles/service.yml`
 
 | Задача | Что делает |
 |---|---|
-| `arch-lint` | `go-arch-lint check` (`platform-ci tool run`) по `.go-arch-lint.yml` |
-| `proto-lint` | `buf lint` (`platform-ci tool run`) по `buf.yaml` |
+| `arch-lint` | `platform-ci arch-config` (есть `.go-arch-lint.platform.yml` — собирает `.go-arch-lint.yml`, нет — ничего не делает), затем `go-arch-lint check` (`platform-ci tool run`) по `.go-arch-lint.yml` |
+| `proto-lint` | `platform-ci proto-lint`: `buf lint` по `buf.yaml`. Нет ни одного `.proto` (отслеживаемого или нового неигнорируемого) и нет `buf.yaml` — пропуск со строкой `proto-lint: нет .proto и buf.yaml — сервис без proto, проверка пропущена`; `buf.yaml` без `.proto` — ошибка |
 | `proto-breaking` | `platform-ci proto-breaking`: `buf breaking` в PR/MR — против целевой ветки (`origin/<ветка>`, нужна история), вне CI — против локальной ветки `BASE`; `BUF_AGAINST` перекрывает всё. Нет `.proto` в базе или CI не в PR/MR — пропуск со сводкой |
 | `image` | `platform-ci image`: образ ko главного пакета, `.ci-out/image.env` и `summary/image.md`; последняя строка stdout ko — ссылка на образ |
 | `platform-upgrade` | `platform-ci platform-upgrade`: версия шаблона в `.platform.yaml` против наибольшего тега `vX.Y.Z` шаблона (`TEMPLATE_URL`) или `LATEST`; печатает `current=… latest=… upgrade=true\|false`, пишет `.ci-out/platform-upgrade.env` и сводку |

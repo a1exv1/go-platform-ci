@@ -446,6 +446,7 @@ func TestToolShims(t *testing.T) {
 		t.Fatal(err)
 	}
 	overlay := filepath.Join(work, ".platform-tools.yaml")
+	platformOverlay := filepath.Join(work, ".platform-tools.platform.yaml")
 	dir := filepath.Join(work, ".bin", "tools")
 	tools, _ := toolset.Load(".platform-tools.yaml")
 	for _, tl := range tools {
@@ -458,7 +459,7 @@ func TestToolShims(t *testing.T) {
 			t.Errorf("%s: обёртка не исполняемая", tl.Name)
 		}
 		b, _ := os.ReadFile(p)
-		want := "exec '" + self + "' tool run --overlay '" + overlay + "' --dir '" + dir + "' '" + tl.Name + "' -- \"$@\"\n"
+		want := "exec '" + self + "' tool run --platform-overlay '" + platformOverlay + "' --overlay '" + overlay + "' --dir '" + dir + "' '" + tl.Name + "' -- \"$@\"\n"
 		if !strings.HasPrefix(string(b), "#!/bin/sh\n"+shimMarker+"\n") || !strings.HasSuffix(string(b), want) {
 			t.Errorf("%s: содержимое\n%s\nожидался хвост\n%s", tl.Name, b, want)
 		}
@@ -476,5 +477,56 @@ func TestToolShims(t *testing.T) {
 	// Апостроф в пути не экранируется в sh — отказ, а не сломанная обёртка.
 	if code, _, stderr := run(t, nil, "tool", "shims", "--out", filepath.Join(t.TempDir(), "it's")); code != 2 || !strings.Contains(stderr, "'") {
 		t.Fatalf("апостроф: код %d %q", code, stderr)
+	}
+}
+
+// Файл платформы .platform-tools.platform.yaml читается перед .platform-tools.yaml: list показывает
+// источник, запись автора с тем же именем перекрывает; shims передают оба файла; --platform-overlay
+// меняет путь.
+func TestToolPlatformOverlay(t *testing.T) {
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, work)
+	newFakeTools(t, false)
+	if err := os.WriteFile(".platform-tools.platform.yaml", []byte(
+		"tools:\n  - name: from-platform\n    version: v1.0.0\n    go_package: example.com/p\n  - name: ko\n    version: v0.0.1\n    go_package: example.com/ko\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := run(t, nil, "tool", "list")
+	if code != 0 {
+		t.Fatalf("код %d %q", code, stderr)
+	}
+	got := map[string][]string{}
+	for _, l := range strings.Split(strings.TrimSpace(stdout), "\n")[1:] {
+		f := strings.Fields(l)
+		got[f[0]] = f
+	}
+	if f := got["from-platform"]; len(f) < 3 || f[1] != "v1.0.0" || f[2] != "платформа" {
+		t.Errorf("from-platform: %q", f)
+	}
+	// ko есть и у платформы, и у автора (.platform-tools.yaml newFakeTools): побеждает автор.
+	if f := got["ko"]; len(f) < 3 || f[1] != "v0.19.2" || f[2] != "дополнение" {
+		t.Errorf("ko: %q", f)
+	}
+	if code, _, stderr := run(t, nil, "tool", "shims", "--out", ".bin/tool-shims"); code != 0 {
+		t.Fatalf("shims: код %d %q", code, stderr)
+	}
+	b, err := os.ReadFile(filepath.Join(work, ".bin", "tool-shims", "from-platform"))
+	if err != nil || !strings.Contains(string(b), "--platform-overlay '"+filepath.Join(work, ".platform-tools.platform.yaml")+"'") {
+		t.Fatalf("обёртка: %v\n%s", err, b)
+	}
+	// Другой путь файла платформы: запись from-platform пропадает.
+	code, stdout, _ = run(t, nil, "tool", "list", "--platform-overlay", "missing.yaml")
+	if code != 0 || strings.Contains(stdout, "from-platform") {
+		t.Fatalf("код %d\n%s", code, stdout)
+	}
+	// Ошибка в файле платформы — код 2 с его именем.
+	if err := os.WriteFile(".platform-tools.platform.yaml", []byte("tools: [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := run(t, nil, "tool", "list"); code != 2 || !strings.Contains(stderr, ".platform-tools.platform.yaml") {
+		t.Fatalf("код %d %q", code, stderr)
 	}
 }

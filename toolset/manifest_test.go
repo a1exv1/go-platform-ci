@@ -267,3 +267,37 @@ func TestPairCheckOnOverlayText(t *testing.T) {
 		t.Errorf("ожидалась ошибка смежности, получено %v", err)
 	}
 }
+
+// Два дополнения по порядку: платформа, затем автор. Запись автора с тем же именем перекрывает
+// запись платформы целиком; запись платформы без пары у автора остаётся.
+func TestOverlaysPlatformThenAuthor(t *testing.T) {
+	dir := t.TempDir()
+	platform := filepath.Join(dir, ".platform-tools.platform.yaml")
+	author := filepath.Join(dir, ".platform-tools.yaml")
+	write := func(p, body string) {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(platform, "tools:\n  - name: p-only\n    version: v1.0.0\n    go_package: example.com/p\n  - name: shared\n    version: v1.0.0\n    go_package: example.com/platform\n")
+	write(author, "tools:\n  - name: shared\n    version: v2.0.0\n    go_package: example.com/author\n")
+	tools, err := Load(platform, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := mustFind(t, tools, "p-only"); p.Source != platform {
+		t.Errorf("p-only.Source = %q", p.Source)
+	}
+	if s := mustFind(t, tools, "shared"); s.Version != "v2.0.0" || s.GoPackage != "example.com/author" || s.Source != author {
+		t.Errorf("shared: %+v", s)
+	}
+	// Повтор имени внутри одного файла — ошибка с именем файла и инструмента.
+	write(platform, "tools:\n  - name: x\n    version: v1.0.0\n    go_package: example.com/x\n  - name: x\n    version: v1.0.1\n    go_package: example.com/x\n")
+	if _, err := Load(platform, author); err == nil || !strings.Contains(err.Error(), platform) || !strings.Contains(err.Error(), `"x"`) {
+		t.Fatalf("err = %v", err)
+	}
+	// Файла платформы нет — только автор.
+	if _, err := Load(filepath.Join(dir, "нет.yaml"), author); err != nil {
+		t.Fatal(err)
+	}
+}

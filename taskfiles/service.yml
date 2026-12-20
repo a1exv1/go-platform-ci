@@ -118,16 +118,22 @@ tasks:
         --env .ci-out/platform-upgrade.env --summary .ci-out/summary/platform-upgrade.md
 
   arch-lint:
-    desc: Архитектурные правила из .go-arch-lint.yml (go-arch-lint check)
+    desc: >-
+      Архитектурные правила (go-arch-lint check). Есть .go-arch-lint.platform.yml — .go-arch-lint.yml сначала
+      собирает platform-ci arch-config из него и необязательного .go-arch-lint.local.yml; нет — берётся
+      .go-arch-lint.yml сервиса как есть
     deps: [ci-install-service]
     cmds:
+      - .bin/platform-ci arch-config
       - .bin/platform-ci tool run go-arch-lint -- check --project-path .
 
   proto-lint:
-    desc: buf lint по buf.yaml
+    desc: >-
+      buf lint (platform-ci proto-lint). Нет ни одного .proto и нет buf.yaml — сервис без proto, пропуск
+      со строкой; buf.yaml без .proto — ошибка конфигурации
     deps: [ci-install-service]
     cmds:
-      - .bin/platform-ci tool run buf -- lint
+      - .bin/platform-ci proto-lint
 
   proto-breaking:
     desc: >-
