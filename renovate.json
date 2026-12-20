@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Сам ci использует свой пресет с основной ветки (без тега, чтобы не ссылаться на собственный будущий релиз). ignorePaths — список пресета плюс **/testdata/**: версии в фикстурах тестов (gitlab-consumer держит v0.3.0, старые пары инструментов) — данные тестов, а не зависимости",
+  "description": "Сам ci использует свой пресет с основной ветки (без тега, чтобы не ссылаться на собственный будущий релиз). ignorePaths — список пресета без **/tests/** плюс **/testdata/**: версии в testdata (gitlab-consumer держит v0.3.0, старые пары инструментов) — данные тестов, а не зависимости. Фикстуры tests/ Renovate читает, но обычных обновлений не предлагает (правило ниже); PR об уязвимостях поднимаются и в них, поверх enabled: false — для этого vulnerabilityAlerts.enabled: true, как в пресете library (ADR 0010)",
   "extends": ["local>a1exv1/go-platform-ci//renovate/default"],
   "ignorePaths": [
     "**/node_modules/**",
@@ -8,10 +8,19 @@
     "**/vendor/**",
     "**/__tests__/**",
     "**/test/**",
-    "**/tests/**",
     "**/__fixtures__/**",
     "**/.mise/locks/**",
     "**/.config/mise/locks/**",
     "**/testdata/**"
+  ],
+  "vulnerabilityAlerts": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Фикстуры tests/ — данные тестов: обычные обновления выключены. Уязвимости (оповещения Dependabot по tests/**/go.mod) Renovate поднимает поверх этого правила, gomodTidyAll прибирает tests/go-library/examples",
+      "matchFileNames": ["tests/**"],
+      "enabled": false
+    }
   ]
 }

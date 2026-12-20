@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-21
+
+PR обновлений и уязвимостей приходят сразу зелёными и в библиотеках с `examples/`. Решения — в ADR 0010.
+
+### Исправлено
+
+- Пресет `default`: `postUpdateOptions: ["gomodTidyAll"]` вместо `gomodTidy`. PR Renovate прибирает и модули с локальным `replace` на обновлённый модуль (`examples/` библиотеки): `examples/go.sum` и косвенные строки `examples/go.mod` приходят в том же PR, CI сразу зелёный. Раньше PR оставлял `examples` неприбранным, и `tidy` с `integration` в `examples` падали (`pg` #4, PR Dependabot в `ci`). Проверено Renovate CLI на фикстуре `ci` и на `pg` (ADR 0010).
+
+### Изменено
+
+- `renovate.json` самого `ci`: фикстуры `tests/` видны Renovate. Обычные обновления в них выключены, PR об уязвимостях поднимаются (`vulnerabilityAlerts.enabled: true`). `**/testdata/**` по-прежнему исключён.
+- README, раздел «Пресеты Renovate»: PR открывает только Renovate. `dependabot.yml` не создавать, Dependabot security updates выключены, оповещения Dependabot включены.
+- ADR 0010. README: примеры закреплены на v0.8.1.
+
 ## [0.8.0] - 2026-12-20
 
 Приватная библиотека или сервис проходят CI без настроек, свои приватные модули подключаются входом и секретом, скачивание инструментов видно. Решения — в ADR 0009.
@@ -313,7 +327,8 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/a1exv1/go-platform-ci/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.5.0...v0.6.0

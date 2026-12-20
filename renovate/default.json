@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Общий пресет платформы: версии инструментов (манифест и дополнение), workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z. ignorePaths — список :ignoreModulesAndTests из config:recommended без **/examples/**: модуль examples/ библиотеки (go.mod с replace ../, свой Taskfile) обновляется вместе с корнем (ADR 0007)",
+  "description": "Общий пресет платформы: версии инструментов (манифест и дополнение), workflow и Taskfile ci. Подключение: github>a1exv1/go-platform-ci//renovate/<имя>#vX.Y.Z. ignorePaths — список :ignoreModulesAndTests из config:recommended без **/examples/**: модуль examples/ библиотеки (go.mod с replace ../, свой Taskfile) обновляется вместе с корнем (ADR 0007). gomodTidyAll: go mod tidy в обновлённом модуле и во всех модулях, которые ссылаются на него локальным replace (examples/ библиотеки), — PR бота приходит с прибранным examples/go.sum (ADR 0010)",
   "extends": ["config:recommended", ":configMigration"],
   "minimumReleaseAge": "3 days",
   "semanticCommits": "enabled",
@@ -15,7 +15,7 @@
     "**/.mise/locks/**",
     "**/.config/mise/locks/**"
   ],
-  "postUpdateOptions": ["gomodTidy"],
+  "postUpdateOptions": ["gomodTidyAll"],
   "gitlabci": {
     "managerFilePatterns": ["/(^|/)\\.gitlab-ci\\.ya?ml$/", "/(^|/)\\.gitlab/.+\\.ya?ml$/"]
   },
