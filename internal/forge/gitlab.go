@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/a1exv1/go-platform-ci/internal/cienv"
 )
 
 // GitLab — операции хостинга через REST API GitLab v4.
@@ -144,4 +146,20 @@ func (g *GitLab) scrub(s string) string {
 		return s
 	}
 	return strings.ReplaceAll(s, g.Token, "***")
+}
+
+// Visibility — видимость репозитория по ответу API (см. Forge.Visibility).
+func (g *GitLab) Visibility(ctx context.Context) (string, error) {
+	var resp struct {
+		Visibility string `json:"visibility"`
+		Private    *bool  `json:"private"`
+	}
+	if err := g.do(ctx, http.MethodGet, g.projectPath(), nil, &resp); err != nil {
+		return "", err
+	}
+	v := cienv.NormVisibility(resp.Visibility, resp.Private)
+	if v == "" {
+		return "", fmt.Errorf("неизвестная видимость репозитория %q", resp.Visibility)
+	}
+	return v, nil
 }

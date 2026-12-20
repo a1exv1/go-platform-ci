@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/a1exv1/go-platform-ci/internal/progress"
 )
 
 // DefaultBaseURL — адрес, с которого скачиваются вложения выпусков.
@@ -68,6 +70,9 @@ type Installer struct {
 	GOOS, GOARCH string
 	// Log — строки о скачивании и go run; по умолчанию os.Stderr.
 	Log io.Writer
+	// TTY — Log — терминал: скачивание показывается полосой прогресса в одну строку,
+	// иначе строкой начала и строкой итога (см. progress.IsTerminal).
+	TTY bool
 }
 
 // Command возвращает команду запуска инструмента: []string{путь} для бинарника
@@ -95,6 +100,7 @@ func (i *Installer) Command(ctx context.Context, t Tool, versionOverride string)
 		return []string{p}, nil
 	}
 	ref := t.GoPackage + "@" + version
+	progress.Source(i.log(), t.Name, version)
 	_, _ = fmt.Fprintf(i.log(), "platform-ci tool: %s %s — go run %s (%s)\n", t.Name, version, ref, reason)
 	return []string{"go", "run", ref}, nil
 }
@@ -129,7 +135,7 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 	gotSums, err := i.fetch(ctx, t, r.ChecksumsName, maxChecksumsSize, func() (io.Writer, error) {
 		sums.Reset()
 		return &sums, nil
-	})
+	}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -151,9 +157,26 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	download := filepath.Join(tmp, "asset.download")
+	// Прогресс — только вложения: файл сумм мал. При любой ошибке ниже полоса стирается
+	// до того, как вызывающий напечатает ошибку.
+	var rep *progress.Reporter
+	installed := false
+	defer func() {
+		if !installed && rep != nil {
+			rep.Abort()
+		}
+	}()
+	watch := func(total int64) io.Writer {
+		if rep == nil {
+			rep = progress.Start(i.log(), progress.Options{Name: t.Name, Version: t.Version, Total: total, TTY: i.TTY})
+		} else {
+			rep.Restart(total)
+		}
+		return rep
+	}
 	gotAsset, err := i.fetch(ctx, t, r.Asset, maxFileSize, func() (io.Writer, error) {
 		return os.Create(download) //nolint:gosec // путь внутри временного каталога
-	})
+	}, watch)
 	if err != nil {
 		return "", err
 	}
@@ -189,7 +212,8 @@ func (i *Installer) Install(ctx context.Context, t Tool) (string, error) {
 	if err := i.place(tmp, target, t, r); err != nil {
 		return "", err
 	}
-	_, _ = fmt.Fprintf(i.log(), "platform-ci tool: скачан и проверен %s %s %s/%s\n", t.Name, t.Version, goos, goarch)
+	installed = true
+	rep.Done()
 	return bin, nil
 }
 
@@ -345,8 +369,11 @@ func assetSum(sums []byte, name string) (string, error) {
 // fetch скачивает файл выпуска в writer от open (open вызывается на каждую
 // попытку и должен начинать запись заново) и возвращает его sha256.
 // Повторы — при сетевой ошибке и HTTP 5xx; при 4xx и превышении размера — нет.
-// Заголовок Authorization не передаётся.
-func (i *Installer) fetch(ctx context.Context, t Tool, file string, limit int64, open func() (io.Writer, error)) (string, error) {
+// Заголовок Authorization не передаётся. watch (может быть nil) вызывается на каждую попытку
+// с Content-Length ответа (-1 — неизвестен) и получает копию скачиваемых байтов.
+func (i *Installer) fetch(ctx context.Context, t Tool, file string, limit int64, open func() (io.Writer, error),
+	watch func(total int64) io.Writer,
+) (string, error) {
 	base := i.BaseURL
 	if base == "" {
 		base = DefaultBaseURL
@@ -367,7 +394,7 @@ func (i *Installer) fetch(ctx context.Context, t Tool, file string, limit int64,
 		}
 		var sum string
 		var retry bool
-		sum, retry, err = fetchOnce(ctx, client, u, limit, open)
+		sum, retry, err = fetchOnce(ctx, client, u, limit, open, watch)
 		if err == nil {
 			return sum, nil
 		}
@@ -381,7 +408,9 @@ func (i *Installer) fetch(ctx context.Context, t Tool, file string, limit int64,
 
 var errTooLarge = errors.New("файл больше предела")
 
-func fetchOnce(ctx context.Context, client *http.Client, u string, limit int64, open func() (io.Writer, error)) (sum string, retry bool, err error) {
+func fetchOnce(ctx context.Context, client *http.Client, u string, limit int64, open func() (io.Writer, error),
+	watch func(total int64) io.Writer,
+) (sum string, retry bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", false, fmt.Errorf("запрос: %w", err)
@@ -403,7 +432,11 @@ func fetchOnce(ctx context.Context, client *http.Client, u string, limit int64, 
 		return "", false, fmt.Errorf("запись: %w", err)
 	}
 	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(w, h), io.LimitReader(resp.Body, limit+1))
+	dst := io.MultiWriter(w, h)
+	if watch != nil {
+		dst = io.MultiWriter(w, h, watch(resp.ContentLength))
+	}
+	n, copyErr := io.Copy(dst, io.LimitReader(resp.Body, limit+1))
 	if c, ok := w.(io.Closer); ok {
 		if cerr := c.Close(); cerr != nil && copyErr == nil {
 			return "", false, fmt.Errorf("запись: %w", cerr)

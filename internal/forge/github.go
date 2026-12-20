@@ -13,6 +13,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/a1exv1/go-platform-ci/internal/cienv"
 )
 
 // sha256Hex — sha256 в hex, как его пишет sha256sum.
@@ -268,4 +270,20 @@ func (g *GitHub) scrub(s string) string {
 		return s
 	}
 	return strings.ReplaceAll(s, g.Token, "***")
+}
+
+// Visibility — видимость репозитория по ответу API (см. Forge.Visibility).
+func (g *GitHub) Visibility(ctx context.Context) (string, error) {
+	var resp struct {
+		Visibility string `json:"visibility"`
+		Private    *bool  `json:"private"`
+	}
+	if err := g.do(ctx, http.MethodGet, "/repos/"+g.Repo, nil, &resp); err != nil {
+		return "", err
+	}
+	v := cienv.NormVisibility(resp.Visibility, resp.Private)
+	if v == "" {
+		return "", fmt.Errorf("неизвестная видимость репозитория %q", resp.Visibility)
+	}
+	return v, nil
 }

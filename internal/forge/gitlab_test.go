@@ -212,3 +212,15 @@ func TestNewGitLabAnonymous(t *testing.T) {
 		t.Fatalf("%+v", g)
 	}
 }
+
+func TestVisibilityGitLab(t *testing.T) {
+	g := glServer(t, "JOB-TOKEN", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/projects/a1exv1%2Fgo-platform-ci" {
+			t.Errorf("путь %s", r.URL.EscapedPath())
+		}
+		_, _ = io.WriteString(w, `{"visibility":"internal"}`)
+	})
+	if got, err := g.Visibility(context.Background()); err != nil || got != "internal" {
+		t.Fatalf("%q, %v", got, err)
+	}
+}

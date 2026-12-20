@@ -36,10 +36,22 @@ on:
         description: Срок go test в задаче integration, минуты (TEST_INTEGRATION_TIMEOUT); до 300 — задача GitHub ограничена 360 минутами
         type: number
         default: 10
+      go-private:
+        description: >-
+          GOPRIVATE — шаблоны путей своих приватных модулей через запятую, например github.com/acme/*
+          (пусто — приватных зависимостей нет; публичные модули платформы работают без него)
+        type: string
+        default: ""
       artifact-prefix:
         description: Служебный вход — префикс имён артефактов (несколько вызовов в одном запуске не должны совпасть)
         type: string
         default: ""
+    secrets:
+      go-private-token:
+        description: >-
+          Токен на чтение репозиториев модулей из go-private (fine-grained PAT: Contents — read-only только
+          на эти репозитории); git получает его только от сервера этого хостинга (необязателен)
+        required: false
 
 permissions: {}
 
@@ -51,6 +63,16 @@ env:
   GO_OLDSTABLE: "1.26.12" # renovate: datasource=golang-version depName=golang
   GO_STABLE: "1.27.5" # renovate: datasource=golang-version depName=golang
   GOTOOLCHAIN: local
+  # Приватные модули: GOPRIVATE из входа go-private (go не ходит за ними в proxy.golang.org и
+  # sum.golang.org). Токен go-private-token — только в переменной окружения: git спрашивает его у
+  # помощника учётных данных лишь для адресов сервера этого хостинга (credential.<сервер>.helper через
+  # GIT_CONFIG_*), не видит его в argv, URL и .gitconfig. Без секрета GIT_CONFIG_COUNT — 0.
+  GOPRIVATE: ${{ inputs.go-private }}
+  PLATFORM_CI_GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
+  GIT_CONFIG_COUNT: ${{ secrets.go-private-token != '' && '1' || '0' }}
+  GIT_CONFIG_KEY_0: credential.${{ github.server_url }}.helper
+  GIT_CONFIG_VALUE_0: >-
+    !f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$PLATFORM_CI_GO_PRIVATE_TOKEN"; }; f
 
 jobs:
   # Версии Go: env недоступен в strategy.matrix, поэтому — через выходы задачи. Выходы — выражения
@@ -174,20 +196,47 @@ jobs:
           key: ${{ inputs.artifact-prefix }}lint-golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-${{ hashFiles('**/go.sum') }}
           restore-keys: |
             ${{ inputs.artifact-prefix }}lint-golangci-lint-${{ runner.os }}-${{ hashFiles(format('{0}/.bin/golangci-lint', inputs.working-directory)) }}-
-      # Отчёты: .ci-out/lint.sarif и lint.codeclimate.json, пути от корня репозитория.
+      # Видимость: из события, без него (schedule) — GET /repos/{repo}: метаданные доступны токену задачи
+      # всегда. Ошибка — unknown, и задача ведёт себя как в приватном репозитории, а не падает.
+      - name: Видимость репозитория
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: task --trusted-hosts "$TRUSTED_HOSTS" repo-visibility
+      - name: repo-visibility.env в выходы шага
+        id: visibility
+        run: cat .ci-out/repo-visibility.env >>"$GITHUB_OUTPUT"
+      # Аннотации замечаний даёт lint-report (заголовок — линтер, сверх лимита — строка «ещё M»). Problem
+      # matcher «go» из setup-go сделал бы из текстового вывода golangci-lint вторую аннотацию на ту же строку.
+      - name: Без problem matcher setup-go
+        run: echo "::remove-matcher owner=go::"
+      # Отчёты: .ci-out/lint.sarif, lint.codeclimate.json (пути от корня репозитория) и summary/lint.md.
+      # Первые 10 замечаний — аннотациями (у шага их число ограничено), полный список — в сводке.
       - name: task lint
         env:
           GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
-        run: task --trusted-hosts "$TRUSTED_HOSTS" lint
-      # PR из форка получает токен только на чтение — загрузка SARIF там невозможна.
+        run: task --trusted-hosts "$TRUSTED_HOSTS" lint LINT_ANNOTATIONS=10
+      - name: Сводка в задачу
+        if: ${{ !cancelled() && hashFiles(format('{0}/.ci-out/summary/lint.md', inputs.working-directory)) != '' }}
+        run: cat .ci-out/summary/lint.md >>"$GITHUB_STEP_SUMMARY"
+      # Code scanning — только в публичном репозитории: в приватном он требует платной GitHub Code Security,
+      # а действию нужно ещё право actions: read (вложенная задача не может просить больше, чем дал вызывающий).
+      # PR из форка получает токен только на чтение — загрузка SARIF там тоже невозможна.
       - name: SARIF в code scanning
         if: >-
           !cancelled() && hashFiles(format('{0}/.ci-out/lint.sarif', inputs.working-directory)) != '' &&
+          steps.visibility.outputs.PLATFORM_CI_REPO_VISIBILITY == 'public' &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ inputs.working-directory }}/.ci-out/lint.sarif
           category: ${{ inputs.working-directory == '.' && 'golangci-lint' || format('golangci-lint/{0}', inputs.working-directory) }}
+      - name: SARIF не загружен — непубличный репозиторий
+        if: ${{ !cancelled() && steps.visibility.outcome == 'success' && steps.visibility.outputs.PLATFORM_CI_REPO_VISIBILITY != 'public' }}
+        env:
+          VISIBILITY: ${{ steps.visibility.outputs.PLATFORM_CI_REPO_VISIBILITY }}
+        run: >-
+          echo "SARIF не загружен в code scanning: репозиторий $VISIBILITY, а code scanning в непубличном репозитории
+          требует GitHub Code Security. Замечания линтера — в логе шага task lint, аннотациях и сводке." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Кеш Go — запись
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

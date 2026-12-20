@@ -51,8 +51,9 @@ on:
         default: ""
       proxy-check:
         description: >-
-          До создания тега proxy.golang.org должен отдать модуль по SHA коммита (false — для приватных
-          репозиториев: прокси их не видит)
+          До создания тега proxy.golang.org должен отдать модуль по SHA коммита. В непубличном репозитории
+          проверка пропускается сама (прокси его не видит, путь модуля наружу не отправляется), как и для
+          модулей под GOPRIVATE; false — не проверять никогда
         type: boolean
         default: true
       go-version:
@@ -81,10 +82,22 @@ on:
           в окружении); dist/ публикуется вместе с Release (пусто — выпуск без вложений)
         type: string
         default: ""
+      go-private:
+        description: >-
+          GOPRIVATE — шаблоны путей своих приватных модулей через запятую, например github.com/acme/*
+          (пусто — приватных зависимостей нет; публичные модули платформы работают без него)
+        type: string
+        default: ""
       trusted-hosts:
         description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
         type: string
         default: github.com
+    secrets:
+      go-private-token:
+        description: >-
+          Токен на чтение репозиториев модулей из go-private (fine-grained PAT: Contents — read-only только
+          на эти репозитории); git получает его только от сервера этого хостинга (необязателен)
+        required: false
 
 permissions: {}
 
@@ -93,6 +106,10 @@ permissions: {}
 env:
   TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
   GOTOOLCHAIN: local
+  # Приватные модули: GOPRIVATE из входа go-private — go не ходит за ними в proxy.golang.org и
+  # sum.golang.org, release-check не проверяет их в прокси. Токен go-private-token получает только шаг
+  # assets-task (сборка вложений), а не задача целиком: в ней же токен с правом записи.
+  GOPRIVATE: ${{ inputs.go-private }}
 
 jobs:
   check:
@@ -151,13 +168,19 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: ${{ inputs.task-version }}
-      # Вложения выпуска собирает задача assets-task в dist/ до создания тега. Токена в окружении шага
-      # нет: сборка не получает прав на запись, а release-publish сверяет dist/checksums.txt перед публикацией.
+      # Вложения выпуска собирает задача assets-task в dist/ до создания тега. Токена с правом записи в
+      # окружении шага нет, release-publish сверяет dist/checksums.txt перед публикацией. Токен приватных
+      # модулей (только чтение) — через помощник учётных данных git, как в go-library.yml.
       - name: task assets-task
         if: inputs.assets-task != ''
         env:
           VERSION: ${{ inputs.version }}
           ASSETS_TASK: ${{ inputs.assets-task }}
+          PLATFORM_CI_GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
+          GIT_CONFIG_COUNT: ${{ secrets.go-private-token != '' && '1' || '0' }}
+          GIT_CONFIG_KEY_0: credential.${{ github.server_url }}.helper
+          GIT_CONFIG_VALUE_0: >-
+            !f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$PLATFORM_CI_GO_PRIVATE_TOKEN"; }; f
         run: task --trusted-hosts "$TRUSTED_HOSTS" "$ASSETS_TASK" VERSION="$VERSION"
       # Повторная проверка тегов и CHANGELOG под concurrency (параллельный выпуск мог создать тег),
       # Release с тегом на проверенном коммите и контроль, что тег указывает на него.

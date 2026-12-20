@@ -479,3 +479,31 @@ func TestCreateReleaseBadAssetHash(t *testing.T) {
 		}
 	}
 }
+
+func TestVisibilityGitHub(t *testing.T) {
+	cases := []struct{ body, want, err string }{
+		{`{"visibility":"private","private":true}`, "private", ""},
+		{`{"visibility":"public","private":false}`, "public", ""},
+		{`{"private":true}`, "private", ""},
+		{`{"visibility":"odd"}`, "", "неизвестная видимость"},
+	}
+	for _, c := range cases {
+		g := server(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/repos/o/r" || r.Header.Get("Authorization") != "Bearer "+token {
+				t.Errorf("запрос %s %s %v", r.Method, r.URL.Path, r.Header)
+			}
+			_, _ = io.WriteString(w, c.body)
+		})
+		got, err := g.Visibility(context.Background())
+		if got != c.want || (c.err == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.err)) {
+			t.Errorf("%s: %q, %v", c.body, got, err)
+		}
+	}
+	g := server(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"Resource not accessible by integration `+token+`"}`, http.StatusForbidden)
+	})
+	_, err := g.Visibility(context.Background())
+	if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("ошибка %v", err)
+	}
+}

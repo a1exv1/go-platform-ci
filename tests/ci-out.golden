@@ -19,6 +19,9 @@
 # Библиотека (tests/go-library, артефакты library-*).
 go-library lint lint.sarif
 go-library lint lint.codeclimate.json
+go-library lint summary/lint.md
+only:github go-library lint repo-visibility.env  # видимость нужна только адаптеру GitHub (SARIF или аннотации)
+only:github go-library lint repo-visibility.env PLATFORM_CI_REPO_VISIBILITY  # то же
 go-library test junit.xml
 go-library test coverage.out
 go-library test coverage.xml
@@ -31,6 +34,9 @@ only:github go-library test-integration integration.env PLATFORM_CI_HAS_INTEGRAT
 # Сервис (tests/go-service, артефакты service-* и platform-upgrade).
 go-service lint lint.sarif
 go-service lint lint.codeclimate.json
+go-service lint summary/lint.md
+only:github go-service lint repo-visibility.env  # видимость нужна только адаптеру GitHub (SARIF или аннотации)
+only:github go-service lint repo-visibility.env PLATFORM_CI_REPO_VISIBILITY  # то же
 go-service test junit.xml
 go-service test coverage.out
 go-service test coverage.xml

@@ -3,6 +3,7 @@
 package cienv
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 )
@@ -123,4 +124,85 @@ func (e Env) ErrorLine(title, msg string) string {
 	esc := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
 	prop := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C")
 	return "::error title=" + prop.Replace(title) + "::" + esc.Replace(msg)
+}
+
+// Видимость репозитория (Visibility).
+const (
+	VisibilityPublic   = "public"
+	VisibilityPrivate  = "private"
+	VisibilityInternal = "internal"
+)
+
+// Visibility — видимость репозитория по окружению CI без запросов к API: public, private, internal
+// или "" (неизвестна, нужен запрос к API хостинга). GitHub — поле repository.visibility (или
+// repository.private) события из файла GITHUB_EVENT_PATH: у push, pull_request, merge_group и
+// workflow_dispatch объект repository в событии есть, у schedule его может не быть. GitLab —
+// CI_PROJECT_VISIBILITY. Вне CI — "".
+func Visibility(getenv func(string) string, readFile func(string) ([]byte, error)) string {
+	switch {
+	case getenv("GITHUB_ACTIONS") == "true":
+		path := getenv("GITHUB_EVENT_PATH")
+		if path == "" {
+			return ""
+		}
+		b, err := readFile(path)
+		if err != nil {
+			return ""
+		}
+		var ev struct {
+			Repository *struct {
+				Visibility string `json:"visibility"`
+				Private    *bool  `json:"private"`
+			} `json:"repository"`
+		}
+		if json.Unmarshal(b, &ev) != nil || ev.Repository == nil {
+			return ""
+		}
+		return normVisibility(ev.Repository.Visibility, ev.Repository.Private)
+	case getenv("GITLAB_CI") == "true":
+		return normVisibility(getenv("CI_PROJECT_VISIBILITY"), nil)
+	default:
+		return ""
+	}
+}
+
+// normVisibility приводит ответ хостинга к public/private/internal; private — запасной признак,
+// если строки видимости нет. Неизвестное значение — "".
+func normVisibility(v string, private *bool) string {
+	switch strings.ToLower(v) {
+	case VisibilityPublic, VisibilityPrivate, VisibilityInternal:
+		return strings.ToLower(v)
+	case "":
+		if private != nil {
+			if *private {
+				return VisibilityPrivate
+			}
+			return VisibilityPublic
+		}
+	}
+	return ""
+}
+
+// NormVisibility — normVisibility для ответов API хостинга (пакет forge).
+func NormVisibility(v string, private *bool) string { return normVisibility(v, private) }
+
+// AnnotationLine — аннотация к строке файла в формате CI или "" (см. ErrorLine): level — error,
+// warning или notice; file — путь от корня репозитория; line и col — с 1, 0 — не указывать.
+func (e Env) AnnotationLine(level, file string, line, col int, title, msg string) string {
+	if e.Host != "github" {
+		return ""
+	}
+	esc := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	prop := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C")
+	props := []string{"file=" + prop.Replace(file)}
+	if line > 0 {
+		props = append(props, "line="+strconv.Itoa(line))
+	}
+	if col > 0 {
+		props = append(props, "col="+strconv.Itoa(col))
+	}
+	if title != "" {
+		props = append(props, "title="+prop.Replace(title))
+	}
+	return "::" + level + " " + strings.Join(props, ",") + "::" + esc.Replace(msg)
 }

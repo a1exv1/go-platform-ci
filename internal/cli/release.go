@@ -208,6 +208,21 @@ func runReleaseCheck(ctx context.Context, args []string, env Env) int {
 		problems = append(problems, p...)
 	}
 
+	// Приватный репозиторий: прокси его не видит, а запрос отправил бы путь модуля на публичные
+	// серверы. Видимость неизвестна — отказ: без неё нельзя ни проверить, ни безопасно пропустить.
+	if *proxyCheck && (ci.Host != "local" || *fo.kind != "") {
+		vis, from, err := resolveVisibility(ctx, env, ci, fo.options())
+		switch {
+		case err != nil:
+			problems = append(problems, fmt.Sprintf("видимость репозитория не определена (%v): проверку прокси нельзя ни выполнить, "+
+				"ни пропустить; для приватного репозитория задайте proxy-check: false", err))
+			*proxyCheck = false
+		case vis != cienv.VisibilityPublic:
+			fmt.Fprintf(env.Stdout, "%s: репозиторий %s (%s), проверка прокси пропущена: proxy.golang.org не видит "+
+				"непубличные модули, путь модуля наружу не отправляется\n", cmd, vis, from)
+			*proxyCheck = false
+		}
+	}
 	if *proxyCheck {
 		gm, ok := readFile(cmd, *goMod, env.Stderr)
 		if !ok {

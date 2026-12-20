@@ -4,7 +4,7 @@
 
 Логика платформы (сборка конфига линтера, сверка версий, отчёты тестов, сборка образа, проверки и выпуск) живёт в CLI `platform-ci` и Taskfile, а не в синтаксисе конкретного CI: workflows GitHub и компоненты GitLab только организуют задачи и забирают результаты из каталога [`.ci-out/`](#контракт-ci-out). Любую задачу CI можно повторить локально одной командой `task …`. Сами репозитории платформы хостятся на GitHub, а проекты на GitLab подключают компоненты из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` ([подключение](#подключение-на-gitlab)).
 
-Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.7.0`) или, на GitLab, ссылка компонента (`component: …@v0.7.0`), include Taskfile (`?ref=v0.7.0`) и пресет Renovate (`#v0.7.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
+Потребители закрепляют полную версию `vX.Y.Z` во всех трёх местах: вызов workflow (`@v0.8.0`) или, на GitLab, ссылка компонента (`component: …@v0.8.0`), include Taskfile (`?ref=v0.8.0`) и пресет Renovate (`#v0.8.0`). Плавающих тегов нет. Ломающие изменения выходят только в новой мажорной версии (до `v1` — в минорной) и записываются в [CHANGELOG](CHANGELOG.md).
 
 Входы и выходы workflow, имена задач Taskfile, имена пресетов и файлы `.ci-out/` с их ключами — публичный контракт. Публичный контракт также — подкоманды `platform-ci`, имена правил depguard эталона (`hygiene`, `golden-*`) и переменные Taskfile. Решения и замеры v0.1 — в [ADR 0002](docs/adr/0002-implementation-v0.1.md), доставка CLI и решения v0.2 — в [ADR 0003](docs/adr/0003-cli-delivery.md), контракт `.ci-out/`, операции хостинга и тонкий адаптер (v0.3) — в [ADR 0004](docs/adr/0004-ci-out-contract.md), адаптер GitLab, зеркало и самопроверка (v0.4) — в [ADR 0005](docs/adr/0005-gitlab-adapter.md), готовые бинарники инструментов и `platform-ci` из выпуска (v0.5) — в [ADR 0006](docs/adr/0006-platform-ci-release-binaries.md), находки потребителей v0.6 — в [ADR 0007](docs/adr/0007-v0.6-consumer-findings.md), сервис без proto, общая `generate` и файлы платформы и автора (v0.7) — в [ADR 0008](docs/adr/0008-v0.7-service-without-proto.md), проверенный стек — в [ADR 0001](docs/adr/0001-verified-stack.md).
 
@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.7.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -73,7 +73,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.7.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.8.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск workflow на теге (только задача publish)
@@ -92,7 +92,7 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.7.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.8.0
     flatten: true # задачи доступны как task lint, task test
 
 tasks: {} # свои задачи репозитория, если нужны
@@ -159,7 +159,7 @@ linters:
 ```json
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.7.0"]
+  "extends": ["github>a1exv1/go-platform-ci//renovate/library#v0.8.0"]
 }
 ```
 
@@ -231,13 +231,13 @@ examples/Taskfile.yml  тот же include taskfiles/go.yml, что в корн�
 ```yaml
 jobs:
   library:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.7.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.0
     permissions:
       contents: read
       security-events: write
 
   examples:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.7.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-library.yml@v0.8.0
     with:
       working-directory: examples
       artifact-prefix: examples- # имена артефактов двух вызовов не должны совпасть
@@ -298,7 +298,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.7.0
+    uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@v0.8.0
     permissions:
       contents: read
       security-events: write # SARIF golangci-lint в code scanning
@@ -322,7 +322,7 @@ jobs:
 ```yaml
 jobs:
   release:
-    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.7.0
+    uses: a1exv1/go-platform-ci/.github/workflows/release.yml@v0.8.0
     permissions:
       contents: write # тег и GitHub Release (получает только задача publish)
       actions: write # результат CI на коммите; запуск ci.yml на теге (только задача publish)
@@ -338,10 +338,10 @@ version: "3"
 
 includes:
   go:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.7.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/go.yml?ref=v0.8.0
     flatten: true
   service:
-    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.7.0
+    taskfile: https://github.com/a1exv1/go-platform-ci.git//taskfiles/service.yml?ref=v0.8.0
     flatten: true
 
 tasks: {}
@@ -363,7 +363,7 @@ permissions: {}
 
 jobs:
   upgrade:
-    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.7.0
+    uses: a1exv1/go-platform-ci/.github/workflows/platform-upgrade.yml@v0.8.0
     permissions:
       contents: read
 ```
@@ -379,7 +379,7 @@ jobs:
   ```json
   {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.7.0"]
+    "extends": ["github>a1exv1/go-platform-ci//renovate/service#v0.8.0"]
   }
   ```
 
@@ -412,6 +412,40 @@ jobs:
 
 Строка `.go-arch-lint.yml` в эталоне [`.gitignore`](#gitignore) нужна сервису из генератора: собранный файл не коммитится. Сервису без генератора она не мешает: `.gitignore` не скрывает отслеживаемые файлы, правки `.go-arch-lint.yml` видны в `git status` и коммитятся как обычно. Новый `.go-arch-lint.yml` в таком сервисе добавляется один раз через `git add -f .go-arch-lint.yml`.
 
+## Приватный репозиторий
+
+Приватная библиотека или сервис, зависящие только от публичных модулей платформы, проходят CI без настроек. Что меняется по сравнению с публичным репозиторием:
+
+| Что | Публичный | Непубличный (private, internal) | Почему |
+|---|---|---|---|
+| Замечания `lint` | SARIF в code scanning | шаг «SARIF не загружен — непубличный репозиторий» (строка в логе и сводке), замечания — аннотациями к строкам кода (первые 10, как и в публичном) и полным списком в сводке задачи `lint` и в логе | code scanning в непубличном репозитории есть только с платной GitHub Code Security, а действию загрузки нужно ещё право `actions: read`, которое задача `lint` не просит (вложенная задача не может просить больше, чем выдал вызывающий, — новое право сломало бы всех потребителей) |
+| `proxy-check` выпуска | модуль по SHA должен быть в `proxy.golang.org` | пропуск со строкой в логе | прокси не видит непубличные модули; запрос отправил бы путь модуля на публичные серверы |
+| Образ в `ghcr.io` | как есть | как есть | `GITHUB_TOKEN` с `packages: write` публикует пакет, привязанный к репозиторию; первый опубликованный пакет приватный. На плане Free приватным пакетам дано 500 МБ хранения (общие с артефактами Actions); скачивание из Actions бесплатно |
+| `platform-upgrade` | как есть | как есть | шаблон публичный; приватный шаблон на том же хостинге читается токеном задачи |
+
+Видимость определяет задача `repo-visibility`: из события GitHub (`repository.visibility`), а где его нет (например, `schedule`) — запросом `GET /repos/{owner}/{repo}` токеном задачи. Не удалось — `unknown`, и `lint` ведёт себя как в непубличном репозитории, а не падает; `release-check` в этом случае отказывает. Приватный репозиторий с GitHub Code Security получит SARIF в следующей мажорной версии `ci` (задаче `lint` нужно право `actions: read`).
+
+**Свои приватные модули.** Если код зависит от своих приватных репозиториев (общие схемы событий, внутренние библиотеки):
+
+1. Создайте fine-grained PAT: владелец — владелец модулей, доступ только к их репозиториям, право Repository permissions → Contents: Read-only. `GITHUB_TOKEN` для этого не годится: он читает только свой репозиторий.
+2. Положите его секретом репозитория (например, `GO_PRIVATE_TOKEN`) и передайте в вызов:
+
+   ```yaml
+   jobs:
+     ci:
+       uses: a1exv1/go-platform-ci/.github/workflows/go-service.yml@vX.Y.Z
+       with:
+         go-private: github.com/acme/*
+       secrets:
+         go-private-token: ${{ secrets.GO_PRIVATE_TOKEN }}
+   ```
+
+   То же — в вызове `release.yml`, если выпуск собирает вложения. На GitLab — вход `go-private` компонентов; токен — маскированная переменная `PLATFORM_CI_GO_PRIVATE_TOKEN` (PAT с `read_repository`), без неё — `CI_JOB_TOKEN` (в проектах модулей разрешите доступ этому проекту: Settings → CI/CD → Job token permissions).
+
+`GOPRIVATE` действует во всех задачах, где качаются модули (`version-check`, `lint`, `tidy`, `generate`, тесты, `integration`, `vuln`, образ, выпуск): go берёт эти модули из git, минуя `proxy.golang.org` и `sum.golang.org`. Токен лежит только в переменной окружения `PLATFORM_CI_GO_PRIVATE_TOKEN`; git получает его от помощника учётных данных, привязанного к серверу хостинга (`credential.<сервер>.helper` через `GIT_CONFIG_*`): токена нет в argv, URL, логах и `.gitconfig`, другим хостам он не отдаётся (тест `internal/workflows` с настоящим git). Образ собирает ko на раннере, без Dockerfile: токен не попадает ни в слои, ни в историю образа. В `release.yml` токен получает только шаг `assets-task`, а не задача `publish` целиком (в ней же токен с правом записи). Переменные `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` и `GIT_CONFIG_VALUE_0` заняты платформой: свои пары `GIT_CONFIG_*` в задачах CI не задавайте, `platform-ci` дописывает свои после имеющихся.
+
+Renovate для приватных модулей настраивается отдельно: в `renovate.json` — `hostRules` с `matchHost: "github.com"` и токеном только на чтение (зашифрованным, `encrypted`), а у приложения Renovate — доступ к репозиториям модулей.
+
 ## Подключение на GitLab
 
 Проекты на GitLab подключают компоненты CI/CD из публичного зеркала `gitlab.com/a1exv1/go-platform-ci` (каталог CI/CD gitlab.com). Входы, задачи и файлы `.ci-out/` — те же, что у workflows GitHub; отличия — в таблице раздела [«Перенос проекта между GitHub и GitLab»](#перенос-проекта-между-github-и-gitlab). `include: remote` с GitHub не поддерживается: в таком файле нет контекста компонента, а Renovate не понимает такую ссылку.
@@ -431,14 +465,14 @@ workflow:
     - when: always
 
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.7.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-library@v0.8.0
 ```
 
 Сервис — вместо `go-library` (проверки библиотеки он уже включает):
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.7.0
+  - component: gitlab.com/a1exv1/go-platform-ci/go-service@v0.8.0
     inputs:
       main-package: ./cmd/app
 ```
@@ -447,8 +481,8 @@ include:
 
 ```yaml
 include:
-  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.7.0
-  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.7.0
+  - component: gitlab.com/a1exv1/go-platform-ci/release@v0.8.0
+  - component: gitlab.com/a1exv1/go-platform-ci/platform-upgrade@v0.8.0
 ```
 
 Правила подключения:
@@ -508,6 +542,7 @@ include:
 | Пара | Что | Сторона | Причина |
 |---|---|---|---|
 | `go-library` | `has-integration` | github | GitLab проверяет наличие интеграционных тестов правилом rules:exists, задача не нужна |
+| `go-library` | `repo-visibility` | github | видимость нужна только для выбора, загружать ли SARIF на GitHub; GitLab показывает Code Quality в MR любого проекта и сам знает видимость (CI_PROJECT_VISIBILITY) |
 | `go-library` | `task-version` | github | на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива |
 | `go-library` | `stage` | gitlab | стадии — понятие GitLab; в GitHub порядок задан needs |
 | `go-service` | `registry-login` | gitlab | на GitHub вход в реестр — готовое действие docker/login-action: токен не проходит через CLI |
@@ -581,6 +616,8 @@ testcontainers запускает служебный контейнер ryuk, к
 | `integration.env` | `has-integration` | `KEY=value` | никогда (после успешного запуска задачи) |
 | `lint.sarif` | `lint` | SARIF 2.1.0, пути от корня репозитория | golangci-lint не запустился (ошибка установки или конфига) |
 | `lint.codeclimate.json` | `lint` | Code Climate JSON (GitLab Code Quality), пути от корня репозитория | то же |
+| `summary/lint.md` | `lint` | Markdown: число замечаний и таблица файл, строка, линтер, текст (до 1000 строк) | задачу отменили до отчёта |
+| `repo-visibility.env` | `repo-visibility` | `KEY=value` | никогда (после запуска задачи; на GitLab задачу адаптер не вызывает) |
 | `image.env` | `image` | `KEY=value` | сборка или публикация не удалась |
 | `summary/image.md` | `image` | Markdown | то же |
 | `summary/proto-breaking.md` | `proto-breaking` | Markdown: пропуск и причина | проверка выполнялась (пишется только при пропуске) |
@@ -595,6 +632,7 @@ testcontainers запускает служебный контейнер ryuk, к
 | `image.env` | `PLATFORM_CI_IMAGE_TAG` | тег образа (равен версии сборки) |
 | `image.env` | `PLATFORM_CI_BUILD_VERSION` | версия сборки: имя тега или `<ветка>-<7 символов SHA>`; вне CI — `git describe` |
 | `image.env` | `PLATFORM_CI_PUSHED` | `true` (опубликован) или `false` (загружен в локальный Docker) |
+| `repo-visibility.env` | `PLATFORM_CI_REPO_VISIBILITY` | `public`, `private`, `internal` или `unknown` (не удалось определить — адаптер ведёт себя как в непубличном репозитории) |
 | `platform-upgrade.env` | `PLATFORM_CI_TEMPLATE_CURRENT`, `PLATFORM_CI_TEMPLATE_LATEST`, `PLATFORM_CI_TEMPLATE_UPGRADE` | версия из `.platform.yaml`, наибольший тег шаблона (пусто — тегов нет), `true`/`false` |
 
 Формат `*.env` одинаково безопасен для `$GITHUB_OUTPUT` и dotenv-отчёта GitLab: строка `KEY=value` на ключ, без пустых строк, комментариев и кавычек; имя — `PLATFORM_CI_[A-Z0-9_]+`; значение — одна строка из `[A-Za-z0-9._:/@+=-]`; файл до 5 КБ. Недопустимое значение CLI не экранирует, а отвергает ошибкой задачи.
@@ -614,11 +652,13 @@ testcontainers запускает служебный контейнер ryuk, к
 | `lint-config` | собирает `.golangci.yml` из встроенного эталона, `.golangci.platform.yml` (флаг `-platform`) и `.golangci.local.yml` (флаг `-local`) — в этом порядке ([два источника настроек](#два-источника-настроек-платформа-и-автор)) |
 | `arch-config` | собирает `.go-arch-lint.yml` из `.go-arch-lint.platform.yml` и необязательного `.go-arch-lint.local.yml`; нет файла платформы — ничего не делает |
 | `version-check` | сверяет версию вызванного адаптера CI с `?ref=` include общих Taskfile; ссылка — `job.workflow_ref` GitHub или ссылка компонента GitLab (`<сервер>/<путь>/<компонент>@<тег, SHA или ветка>`) |
-| `release-check` | проверка перед выпуском: ветка не ушла вперёд, CHANGELOG, теги (`git ls-remote`), запуск CI на коммите, модуль в `proxy.golang.org` по SHA (вне CI — `HEAD` рабочей копии) |
+| `release-check` | проверка перед выпуском: ветка не ушла вперёд, CHANGELOG, теги (`git ls-remote`), запуск CI на коммите, модуль в `proxy.golang.org` по SHA (вне CI — `HEAD` рабочей копии); в непубличном репозитории и для модулей под `GOPRIVATE` проверка прокси пропускается, видимость не определилась — отказ |
+| `repo-visibility` | видимость репозитория в `.ci-out/repo-visibility.env`: из окружения CI (событие GitHub, `CI_PROJECT_VISIBILITY`), без него — API хостинга; ошибка — `unknown` с предупреждением, не падение |
 | `release-publish` | повторная проверка тегов и CHANGELOG, тег и релиз через API хостинга, контроль, что тег указывает на проверенный коммит; `--dry-run` — только показать; `--assets-dir` — вложения выпуска (GitHub: черновик, загрузка, публикация; на GitLab — ошибка) |
 | `release-notes` | текст раздела версии из CHANGELOG |
 | `platform-upgrade` | версия шаблона в `.platform.yaml` против наибольшего тега `vX.Y.Z` шаблона |
 | `test-report` | сводка Markdown и Cobertura по JUnit и профилю покрытия; строка `total:` |
+| `lint-report` | сводка Markdown по отчёту Code Climate golangci-lint; `--annotations N` — первые N замечаний аннотациями GitHub (остальные — строкой «ещё M», полный список в сводке) |
 | `image` | сборка образа ko: версия, репозиторий, метки OCI, `image.env` |
 | `registry-login` | вход во встроенный реестр GitLab через `ko login`: `CI_REGISTRY`, `CI_REGISTRY_USER`, `CI_REGISTRY_PASSWORD`; пароль только через stdin, из вывода вычищается |
 | `proto-lint` | `buf lint`; нет ни одного `.proto` и нет `buf.yaml` — пропуск со строкой, `buf.yaml` без `.proto` — ошибка |
@@ -661,7 +701,7 @@ testcontainers запускает служебный контейнер ryuk, к
 .bin/platform-ci tool shims --out .bin/tool-shims # обёртки «<имя> → tool run <имя>» для PATH (generate-check)
 ```
 
-`tool shims` ничего не скачивает: обёртка вызывает `tool run` с абсолютными путями манифеста, обоих дополнений и каталога, и инструмент ставится при первом вызове. Обёртки инструментов, которых больше нет в манифесте, удаляются, другие файлы каталога не трогаются. `ci-install` после скачивания пишет строку `ci-install: platform-ci vX.Y.Z — скачан и проверен <os>/<arch>`, как `tool` для инструментов.
+`tool shims` ничего не скачивает: обёртка вызывает `tool run` с абсолютными путями манифеста, обоих дополнений и каталога, и инструмент ставится при первом вызове. Обёртки инструментов, которых больше нет в манифесте, удаляются, другие файлы каталога не трогаются. Скачивание видно в stderr (stdout не меняется): в терминале — полоса в одну строку (инструмент, версия, скачано/всего МБ, проценты; без `Content-Length` — счётчик), по окончании её заменяет итог `platform-ci tool: <инструмент> vX.Y.Z — скачан и проверен, N МБ, T с`; не в терминале (CI, перенаправление, `CI`, `NO_COLOR`, `TERM=dumb`) — строка `скачиваю <инструмент> vX.Y.Z, N МБ` и строка итога. Перед `go run` — строка `собираю <инструмент> vX.Y.Z из исходников, это займёт минуты`. Уже стоящий инструмент ничего не печатает. `ci-install` так же: в терминале счётчик скачанного `platform-ci`, иначе `ci-install: скачиваю platform-ci vX.Y.Z <os>/<arch>`, затем `ci-install: platform-ci vX.Y.Z — скачан и проверен, <os>/<arch>, N МБ, T с`.
 
 Коды выхода: 0 — успех (`run` — код инструмента), 1 — скачивание не удалось, хеш не совпал, вложения нет в файле сумм, `path` для инструмента только из исходников, 2 — неверные аргументы, неизвестный инструмент, ошибка манифеста или дополнения. Если github.com недоступен, ошибка называет файл, адрес и ответ сервера.
 
@@ -693,7 +733,8 @@ tools:
 
 | Задача | Что делает |
 |---|---|
-| `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`: текст в stdout, `.ci-out/lint.sarif` и `.ci-out/lint.codeclimate.json` за один запуск; `LINT_ARGS` дописываются к команде |
+| `lint` | `lint-install` и `lint-config`, затем `.bin/golangci-lint run ./...`: текст в stdout, `.ci-out/lint.sarif` и `.ci-out/lint.codeclimate.json` за один запуск, затем `platform-ci lint-report` — `.ci-out/summary/lint.md` (и при замечаниях); `LINT_ARGS` дописываются к команде, `LINT_ANNOTATIONS=N` — первые N замечаний аннотациями GitHub (по умолчанию 0) |
+| `repo-visibility` | `platform-ci repo-visibility`: видимость репозитория в `.ci-out/repo-visibility.env` (адаптер GitHub загружает SARIF только при `public`) |
 | `lint-install` | `platform-ci tool install golangci-lint` (версия и хеш — манифест), затем жёсткая ссылка (при неудаче — копия) `./.bin/golangci-lint`: путь постоянный, на нём ключ кеша golangci-lint в адаптерах |
 | `lint-config` | собирает `.golangci.yml` из встроенного эталона, `.golangci.platform.yml` и `.golangci.local.yml` (`platform-ci lint-config`, без сети; файлов может не быть) |
 | `ci-install` | ставит `platform-ci` в `./.bin`: при удалённом include и `?ref=` вида `vX.Y.Z` — бинарник из выпуска `ci` того же тега (`checksums.txt` и `platform-ci_<os>_<arch>`, сверка sha256; любой сбой — ошибка, `go install` не вызывается); ссылка не тег или платформа вне `linux`/`darwin` × `amd64`/`arm64` — `go install` с записью в логе; при локальном include — `go build` из рабочей копии; один раз за запуск `task`, запись атомарная |
@@ -777,6 +818,11 @@ tools:
 | `integration-timeout-minutes` | number | `10` | срок `go test` задачи `integration`, минуты (`TEST_INTEGRATION_TIMEOUT`). Задача GitHub ограничена 360 минутами по умолчанию, поэтому вход — до 300. В компоненте GitLab срок задачи — вход плюс 15 минут (`timeout`); он может быть выше срока проекта, но не выше срока раннера |
 | `schedule-only` | boolean | `false` | служебный: вести себя как запуск по расписанию (только `vuln`) |
 | `artifact-prefix` | string | `""` | служебный: префикс имён артефактов |
+| `go-private` | string | `""` | `GOPRIVATE` — шаблоны путей своих приватных модулей через запятую ([Приватный репозиторий](#приватный-репозиторий)) |
+
+| Секрет | Обязателен | Назначение |
+|---|---|---|
+| `go-private-token` | нет | токен на чтение репозиториев модулей из `go-private`; git получает его только от сервера этого хостинга |
 
 Выходов нет.
 
@@ -784,7 +830,7 @@ tools:
 |---|---|---|
 | `setup` | версии Go выражениями адаптера (вход или `GO_OLDSTABLE`/`GO_STABLE`) — матрице нужны выходы задачи | нет |
 | `version-check` | `task version-check`: версия вызова workflow = `?ref=` общих Taskfile в `Taskfile.yml`; ссылка адаптера — `job.workflow_ref`; допустимые адреса `ci` — оба по умолчанию (переменная `CI_REPOS` в `taskfiles/go.yml`), адаптер их не передаёт | `contents: read` |
-| `lint` | `task lint`, `.ci-out/lint.sarif` в code scanning (кроме PR из форков) | `contents: read`, `security-events: write` |
+| `lint` | `task repo-visibility`, `task lint LINT_ANNOTATIONS=10` (первые 10 замечаний — аннотациями; problem matcher `go` из `setup-go` перед этим снимается, иначе на строку пришлись бы две аннотации); `summary/lint.md` — в сводку задачи; `.ci-out/lint.sarif` — в code scanning только в публичном репозитории (кроме PR из форков), иначе шаг-пропуск со строкой в логе и сводке | `contents: read`, `security-events: write` |
 | `tidy` | `task tidy-check` | `contents: read` |
 | `generate` | `task generate-check` | `contents: read` |
 | `test (go X)` | `task test` по матрице; `summary/test.md` — в сводку задачи, `.ci-out/` — артефактом `test-go<версия>` | `contents: read` |
@@ -795,7 +841,7 @@ tools:
 
 ### `go-service.yml`
 
-Всё из `go-library.yml` (задача `library` вызывает его из того же коммита `ci`), плюс `arch-lint`, `proto`, `image`/`image-publish`.
+Всё из `go-library.yml` (задача `library` вызывает его из того же коммита `ci` и передаёт ему `go-private` и секрет `go-private-token`; у `go-service.yml` они те же), плюс `arch-lint`, `proto`, `image`/`image-publish`.
 
 | Вход | Тип | По умолчанию | Назначение |
 |---|---|---|---|
@@ -835,7 +881,8 @@ tools:
 | `ci-workflow` | string | `ci.yml` | файл workflow CI, все запуски которого по push в `main` на коммите должны быть успешными (незавершённые `release-check` ждёт до 10 минут) |
 | `environment` | string | `release` | окружение задачи `publish` |
 | `dispatch-workflow` | string | `""` | файл workflow (с `on: workflow_dispatch`), который запускается на новом теге, например `ci.yml` у сервиса; пусто — не запускать |
-| `proxy-check` | boolean | `true` | до создания тега `proxy.golang.org` должен отдать модуль по SHA коммита; `false` — для приватных репозиториев |
+| `proxy-check` | boolean | `true` | до создания тега `proxy.golang.org` должен отдать модуль по SHA коммита; в непубличном репозитории и для модулей под `GOPRIVATE` проверка пропускается сама (путь модуля наружу не отправляется); `false` — не проверять никогда |
+| `go-private` | string | `""` | `GOPRIVATE` и секрет `go-private-token` — как у `go-library.yml` (нужны задаче `assets-task`, если она собирает код с приватными зависимостями) |
 | `go-version` | string | `""` | версия Go для `platform-ci`; пусто — директива `go` из `go.mod` |
 | `task-version` | string | `"3.55.0"` | версия Task |
 | `second-ci-url` | string | `""` | служебный, для выпуска самого `ci`: адрес проекта второго CI (зеркало на GitLab); его пайплайн на SHA выпуска должен быть успешным; пусто — без проверки |
