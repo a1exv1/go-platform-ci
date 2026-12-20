@@ -128,7 +128,7 @@ var notFixtureTasks = map[string]string{
 // таблицы README, которые она выполняет. В таблице нет столбца фикстуры, поэтому сверка — по паре
 // (задача, файл), а не по фикстуре.
 var goldenTaskTasks = map[string][]string{
-	"lint":             {"lint"},
+	"lint":             {"repo-visibility", "lint"},
 	"test":             {"test"},
 	"test-integration": {"has-integration", "test-integration"},
 	"proto":            {"proto-breaking"},

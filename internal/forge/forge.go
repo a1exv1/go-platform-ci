@@ -42,6 +42,10 @@ type Forge interface {
 	// С вложениями GitHub публикует выпуск атомарно (черновик → загрузка → публикация, см. GitHub.CreateRelease),
 	// GitLab возвращает ErrAssetsUnsupported без запросов к API.
 	CreateRelease(ctx context.Context, tag, sha, notes string, assets []Asset) (url string, err error)
+	// Visibility — видимость репозитория: cienv.VisibilityPublic, VisibilityPrivate или VisibilityInternal.
+	// GitHub: GET /repos/{repo} (метаданные доступны GITHUB_TOKEN с любыми правами);
+	// GitLab: GET /projects/:id. Неизвестное значение — ошибка.
+	Visibility(ctx context.Context) (string, error)
 }
 
 // Asset — вложение выпуска.

@@ -51,8 +51,9 @@ on:
         default: ""
       proxy-check:
         description: >-
-          До создания тега proxy.golang.org должен отдать модуль по SHA коммита (false — для приватных
-          репозиториев: прокси их не видит)
+          До создания тега proxy.golang.org должен отдать модуль по SHA коммита. В непубличном репозитории
+          проверка пропускается сама (прокси его не видит, путь модуля наружу не отправляется), как и для
+          модулей под GOPRIVATE; false — не проверять никогда
         type: boolean
         default: true
       go-version:
@@ -81,10 +82,22 @@ on:
           в окружении); dist/ публикуется вместе с Release (пусто — выпуск без вложений)
         type: string
         default: ""
+      go-private:
+        description: >-
+          GOPRIVATE — шаблоны путей своих приватных модулей через запятую, например github.com/acme/*
+          (пусто — приватных зависимостей нет; публичные модули платформы работают без него)
+        type: string
+        default: ""
       trusted-hosts:
         description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
         type: string
         default: github.com
+    secrets:
+      go-private-token:
+        description: >-
+          Токен на чтение репозиториев модулей из go-private (fine-grained PAT: Contents — read-only только
+          на эти репозитории); git получает его только от сервера этого хостинга (необязателен)
+        required: false
 
 permissions: {}
 
@@ -93,6 +106,16 @@ permissions: {}
 env:
   TRUSTED_HOSTS: ${{ inputs.trusted-hosts }}
   GOTOOLCHAIN: local
+  # Приватные модули: GOPRIVATE из входа go-private (go не ходит за ними в proxy.golang.org и
+  # sum.golang.org). Токен go-private-token — только в переменной окружения: git спрашивает его у
+  # помощника учётных данных лишь для адресов сервера этого хостинга (credential.<сервер>.helper через
+  # GIT_CONFIG_*), не видит его в argv, URL и .gitconfig. Без секрета GIT_CONFIG_COUNT — 0.
+  GOPRIVATE: ${{ inputs.go-private }}
+  PLATFORM_CI_GO_PRIVATE_TOKEN: ${{ secrets.go-private-token }}
+  GIT_CONFIG_COUNT: ${{ secrets.go-private-token != '' && '1' || '0' }}
+  GIT_CONFIG_KEY_0: credential.${{ github.server_url }}.helper
+  GIT_CONFIG_VALUE_0: >-
+    !f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$PLATFORM_CI_GO_PRIVATE_TOKEN"; }; f
 
 jobs:
   check:

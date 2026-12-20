@@ -134,6 +134,14 @@ tasks:
         src=$(.bin/platform-ci tool path golangci-lint)
         ln -f "$src" .bin/golangci-lint 2>/dev/null || cp -f "$src" .bin/golangci-lint
 
+  repo-visibility:
+    desc: >-
+      Видимость репозитория в .ci-out/repo-visibility.env (PLATFORM_CI_REPO_VISIBILITY: public, private,
+      internal или unknown): из окружения CI, без него — API хостинга (GH_TOKEN); ошибка — unknown
+    deps: [ci-install]
+    cmds:
+      - .bin/platform-ci repo-visibility --env .ci-out/repo-visibility.env
+
   lint-config:
     desc: >-
       Собирает .golangci.yml из эталона, встроенного в platform-ci, необязательных .golangci.platform.yml
@@ -212,19 +220,29 @@ tasks:
 
   lint:
     desc: >-
-      golangci-lint run ./... с собранным .golangci.yml: текст в stdout, .ci-out/lint.sarif и
-      .ci-out/lint.codeclimate.json (пути от корня репозитория); LINT_ARGS дописываются к команде
+      golangci-lint run ./... с собранным .golangci.yml: текст в stdout, .ci-out/lint.sarif,
+      .ci-out/lint.codeclimate.json (пути от корня репозитория) и сводка .ci-out/summary/lint.md;
+      LINT_ARGS дописываются к команде, LINT_ANNOTATIONS — сколько первых замечаний вывести аннотациями CI
+      (0 — ни одного; адаптер GitHub включает их там, где нет code scanning)
     deps: [lint-install, lint-config]
     vars:
       # Путь модуля от корня репозитория: SARIF и Code Climate сопоставляются с файлами репозитория.
       GIT_PREFIX:
         sh: git rev-parse --show-prefix 2>/dev/null || true
+      LINT_ANNOTATIONS: '{{default "0" .LINT_ANNOTATIONS}}'
+      REPORT: >-
+        .bin/platform-ci lint-report --codeclimate .ci-out/lint.codeclimate.json --summary .ci-out/summary/lint.md
+        --annotations {{shellQuote .LINT_ANNOTATIONS}}
     cmds:
-      - rm -f .ci-out/lint.sarif .ci-out/lint.codeclimate.json
+      - rm -f .ci-out/lint.sarif .ci-out/lint.codeclimate.json .ci-out/summary/lint.md
       - mkdir -p .ci-out
+      # Сводка при замечаниях пишется в defer (код линтера не маскируется), без замечаний — обычной командой:
+      # сбой самой сводки тогда роняет задачу (как у test).
+      - defer: '{{if .EXIT_CODE}}{{.REPORT}} --exit-code {{.EXIT_CODE}}{{end}}'
       - >-
         .bin/golangci-lint run ./... --output.text.path=stdout --output.sarif.path=.ci-out/lint.sarif
         --output.code-climate.path=.ci-out/lint.codeclimate.json {{if .GIT_PREFIX}}--path-prefix={{shellQuote .GIT_PREFIX}}{{end}} {{.LINT_ARGS}}
+      - '{{.REPORT}}'
 
   test:
     desc: >-

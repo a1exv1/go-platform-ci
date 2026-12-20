@@ -58,6 +58,10 @@ type fakeForge struct {
 	created  []string
 	assets   [][]forge.Asset
 	onCreate func()
+	// visibility — ответ Visibility (пусто — public), visErr — его ошибка.
+	visibility string
+	visErr     error
+	visCalls   int
 }
 
 func (f *fakeForge) CIStatus(context.Context, string, string, string) (forge.Status, error) {
@@ -91,6 +95,14 @@ func (f *fakeForge) CreateRelease(_ context.Context, tag, sha, notes string, ass
 		f.onCreate()
 	}
 	return "https://github.com/o/r/releases/tag/" + tag, f.err
+}
+
+func (f *fakeForge) Visibility(context.Context) (string, error) {
+	f.visCalls++
+	if f.visibility == "" {
+		return "public", f.visErr
+	}
+	return f.visibility, f.visErr
 }
 
 func stubForge(t *testing.T, f *fakeForge) {

@@ -25,6 +25,11 @@ spec:
     working-directory:
       description: Каталог модуля относительно корня репозитория, без ./ в начале (нужен фикстурам ci)
       default: "."
+    go-private:
+      description: >-
+        GOPRIVATE — шаблоны путей своих приватных модулей через запятую, например gitlab.com/acme/*
+        (пусто — приватных зависимостей нет; публичные модули платформы работают без него)
+      default: ""
     trusted-hosts:
       description: Хосты удалённых Taskfile, принимаемые без вопроса (task --trusted-hosts), через запятую
       default: github.com
@@ -76,6 +81,7 @@ include:
       go-version: $[[ inputs.go-version ]]
       working-directory: $[[ inputs.working-directory ]]
       trusted-hosts: $[[ inputs.trusted-hosts ]]
+      go-private: $[[ inputs.go-private ]]
       schedule-only: $[[ inputs.schedule-only ]]
       integration-timeout-minutes: $[[ inputs.integration-timeout-minutes ]]
       artifact-prefix: $[[ inputs.artifact-prefix ]]
@@ -95,6 +101,18 @@ include:
     PLATFORM_CI_TASK_SHA256: "82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03"
     # Политика кеша по умолчанию — только чтение; pull-push — правилом задачи на ветке по умолчанию.
     PLATFORM_CI_CACHE_POLICY: pull
+    # Приватные модули: git спрашивает учётные данные у помощника только для адресов сервера этого
+    # GitLab (credential.<сервер>.helper через GIT_CONFIG_*). Токен — PLATFORM_CI_GO_PRIVATE_TOKEN
+    # (маскированная переменная проекта или группы: PAT с read_repository), без неё — CI_JOB_TOKEN
+    # (проекты модулей разрешают доступ этому проекту в Job token permissions). Токен не попадает
+    # в argv, URL и .gitconfig; expand: false — GitLab не подставляет переменные в текст помощника.
+    GIT_CONFIG_COUNT: "1"
+    GIT_CONFIG_KEY_0: credential.$CI_SERVER_URL.helper
+    GIT_CONFIG_VALUE_0:
+      value: >-
+        !f() { test "$1" = get || exit 0; if [ -n "$PLATFORM_CI_GO_PRIVATE_TOKEN" ]; then echo username=oauth2;
+        echo "password=$PLATFORM_CI_GO_PRIVATE_TOKEN"; else echo username=gitlab-ci-token; echo "password=$CI_JOB_TOKEN"; fi; }; f
+      expand: false
   # Кеш на задачу: ключ — только имя задачи (CI_JOB_NAME_SLUG; в матрице с версией Go:
   # library-test---1-27-5), без хеша go.sum: запасных ключей по префиксу у GitLab нет, и MR с новым
   # go.sum (Renovate) всегда начинался бы с холодного кеша. Старые версии модулей копятся — сброс
@@ -128,6 +146,7 @@ include:
     PLATFORM_CI_GO_VERSION: $[[ inputs.go-version ]]
     PLATFORM_CI_WORKING_DIRECTORY: $[[ inputs.working-directory ]]
     PLATFORM_CI_TRUSTED_HOSTS: $[[ inputs.trusted-hosts ]]
+    GOPRIVATE: $[[ inputs.go-private ]]
     PLATFORM_CI_MAIN_PACKAGE: $[[ inputs.main-package ]]
     PLATFORM_CI_BUILDINFO_PACKAGE: $[[ inputs.buildinfo-package ]]
     PLATFORM_CI_IMAGE_NAME: $[[ inputs.image-name ]]

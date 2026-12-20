@@ -42,6 +42,11 @@ var adapterExceptions = []exception{
 		Reason: "GitLab проверяет наличие интеграционных тестов правилом rules:exists, задача не нужна",
 	},
 	{
+		Pair: "go-library", Kind: "task", Name: "repo-visibility", Side: github,
+		Reason: "видимость нужна только для выбора SARIF/аннотаций на GitHub; GitLab показывает Code Quality в MR " +
+			"любого проекта и сам знает видимость (CI_PROJECT_VISIBILITY)",
+	},
+	{
 		Pair: "go-library", Kind: "input", Name: "task-version", Side: github,
 		Reason: "на GitLab версия Task — переменная PLATFORM_CI_TASK_VERSION скрытой задачи с хешем архива",
 	},

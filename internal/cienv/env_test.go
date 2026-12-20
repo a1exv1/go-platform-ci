@@ -1,6 +1,7 @@
 package cienv
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -153,5 +154,74 @@ func TestErrorLineGitLab(t *testing.T) {
 	}
 	if got := e.NoticeLine("release-check", "a\nb"); got != "" {
 		t.Fatalf("NoticeLine: %q", got)
+	}
+}
+
+func TestVisibility(t *testing.T) {
+	files := map[string]string{
+		"/ev/vis":     `{"repository":{"visibility":"private","private":true}}`,
+		"/ev/pub":     `{"repository":{"visibility":"public","private":false}}`,
+		"/ev/int":     `{"repository":{"visibility":"internal","private":true}}`,
+		"/ev/old":     `{"repository":{"private":true}}`,
+		"/ev/oldpub":  `{"repository":{"private":false}}`,
+		"/ev/sched":   `{"schedule":"0 0 * * *"}`,
+		"/ev/broken":  `{`,
+		"/ev/strange": `{"repository":{"visibility":"secret"}}`,
+	}
+	read := func(p string) ([]byte, error) {
+		if b, ok := files[p]; ok {
+			return []byte(b), nil
+		}
+		return nil, errors.New("нет файла")
+	}
+	gh := func(path string) func(string) string {
+		return func(k string) string {
+			return map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_EVENT_PATH": path}[k]
+		}
+	}
+	cases := []struct {
+		name string
+		env  func(string) string
+		want string
+	}{
+		{"событие private", gh("/ev/vis"), "private"},
+		{"событие public", gh("/ev/pub"), "public"},
+		{"событие internal", gh("/ev/int"), "internal"},
+		{"только private=true", gh("/ev/old"), "private"},
+		{"только private=false", gh("/ev/oldpub"), "public"},
+		{"schedule без repository", gh("/ev/sched"), ""},
+		{"битый JSON", gh("/ev/broken"), ""},
+		{"неизвестное значение", gh("/ev/strange"), ""},
+		{"нет файла", gh("/ev/none"), ""},
+		{"нет GITHUB_EVENT_PATH", gh(""), ""},
+		{"GitLab private", func(k string) string {
+			return map[string]string{"GITLAB_CI": "true", "CI_PROJECT_VISIBILITY": "private"}[k]
+		}, "private"},
+		{"GitLab public", func(k string) string {
+			return map[string]string{"GITLAB_CI": "true", "CI_PROJECT_VISIBILITY": "public"}[k]
+		}, "public"},
+		{"вне CI", func(string) string { return "" }, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Visibility(c.env, read); got != c.want {
+				t.Fatalf("видимость %q, ожидалась %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAnnotationLine(t *testing.T) {
+	e := Env{Host: "github"}
+	got := e.AnnotationLine("error", "a,b:c.go", 12, 3, "errcheck", "100% bad\nline")
+	want := "::error file=a%2Cb%3Ac.go,line=12,col=3,title=errcheck::100%25 bad%0Aline"
+	if got != want {
+		t.Fatalf("%q\nожидалось %q", got, want)
+	}
+	if got := e.AnnotationLine("warning", "x.go", 0, 0, "", "m"); got != "::warning file=x.go::m" {
+		t.Fatalf("%q", got)
+	}
+	if got := (Env{Host: "gitlab"}).AnnotationLine("error", "x.go", 1, 1, "t", "m"); got != "" {
+		t.Fatalf("GitLab: %q", got)
 	}
 }

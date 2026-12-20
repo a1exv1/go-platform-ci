@@ -41,6 +41,7 @@ type job struct {
 	Uses        string         `yaml:"uses"`
 	If          string         `yaml:"if"`
 	With        map[string]any `yaml:"with"`
+	Secrets     map[string]any `yaml:"secrets"`
 	Needs       any            `yaml:"needs"`
 	Permissions any            `yaml:"permissions"`
 	Concurrency any            `yaml:"concurrency"`
@@ -513,10 +514,14 @@ func TestReleaseAssetsWiring(t *testing.T) {
 			if !strings.Contains(s.If, "inputs.assets-task != ''") {
 				t.Errorf("release.yml: шаг assets-task без условия на вход: if: %q", s.If)
 			}
-			// Токен шагу достаётся и из env задачи, и из env workflow.
+			// Токен шагу достаётся и из env задачи, и из env workflow. Исключение — токен приватных модулей
+			// go-private-token: он только на чтение репозиториев модулей, а сборке вложений модули нужны.
 			for where, env := range map[string]map[string]any{"шага": s.Env, "задачи publish": pub.Env, "workflow": all["release.yml"].Env} {
 				for k, v := range env {
 					val := fmt.Sprint(v)
+					if goPrivateEnv[k] == val {
+						continue
+					}
 					if strings.Contains(k, "TOKEN") || strings.Contains(val, "token") || strings.Contains(val, "secrets.") {
 						t.Errorf("release.yml: шаг assets-task получает токен из env %s: %s=%s", where, k, val)
 					}
@@ -579,5 +584,39 @@ func TestRunnerLabels(t *testing.T) {
 	m := regexp.MustCompile(`(?s)\n  ci-ok:\n.*?runs-on: (\S+)`).FindStringSubmatch(string(readme))
 	if m == nil || m[1] != ciOkRunner {
 		t.Errorf("README: пример ci-ok потребителя должен идти на %s, найдено %v", ciOkRunner, m)
+	}
+}
+
+// goPrivateEnv — env приватных модулей на уровне workflow (go-library.yml, go-service.yml, release.yml):
+// значения дословно. Токен — только в PLATFORM_CI_GO_PRIVATE_TOKEN, git получает его от помощника учётных
+// данных, привязанного к серверу хостинга.
+var goPrivateEnv = map[string]string{
+	"GOPRIVATE":                    "${{ inputs.go-private }}",
+	"PLATFORM_CI_GO_PRIVATE_TOKEN": "${{ secrets.go-private-token }}",
+	"GIT_CONFIG_COUNT":             "${{ secrets.go-private-token != '' && '1' || '0' }}",
+	"GIT_CONFIG_KEY_0":             "credential.${{ github.server_url }}.helper",
+	"GIT_CONFIG_VALUE_0":           goPrivateHelper,
+}
+
+// goPrivateHelper — помощник учётных данных git: отвечает только на get, токен берёт из окружения.
+const goPrivateHelper = `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$PLATFORM_CI_GO_PRIVATE_TOKEN"; }; f`
+
+// TestGoPrivateEnv — env приватных модулей одинаков во всех workflows, где качаются модули; go-service
+// передаёт вход и секрет вложенному go-library.
+func TestGoPrivateEnv(t *testing.T) {
+	all := load(t)
+	for _, f := range []string{"go-library.yml", "go-service.yml", "release.yml"} {
+		for k, want := range goPrivateEnv {
+			if got := fmt.Sprint(all[f].Env[k]); got != want {
+				t.Errorf("%s: env %s = %q, ожидалось %q", f, k, got, want)
+			}
+		}
+	}
+	lib := all["go-service.yml"].Jobs["library"]
+	if got := fmt.Sprint(lib.With["go-private"]); got != "${{ inputs.go-private }}" {
+		t.Errorf("go-service.yml: library.with.go-private = %q", got)
+	}
+	if got := fmt.Sprint(lib.Secrets["go-private-token"]); got != "${{ secrets.go-private-token }}" {
+		t.Errorf("go-service.yml: library.secrets.go-private-token = %q", got)
 	}
 }
