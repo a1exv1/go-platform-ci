@@ -113,7 +113,8 @@ tasks:
 
   lint-config:
     desc: >-
-      Собирает .golangci.yml из эталона, встроенного в platform-ci, и .golangci.local.yml (без сети).
+      Собирает .golangci.yml из эталона, встроенного в platform-ci, необязательных .golangci.platform.yml
+      (файл платформы) и .golangci.local.yml (файл автора) — в этом порядке, без сети.
       Переменные: PLATFORM_MODULE_PREFIX, GOIMPORTS_LOCAL_PREFIX
     deps: [ci-install]
     vars:
@@ -224,8 +225,10 @@ tasks:
   test-integration:
     desc: >-
       Интеграционные тесты (тег integration): .ci-out/junit-integration.xml и summary/test-integration.md;
-      без *_integration_test.go — сводка «пропущено» и код 0 без запуска go
+      без *_integration_test.go — сводка «пропущено» и код 0 без запуска go.
+      TEST_INTEGRATION_TIMEOUT — срок go test -timeout (длительность Go, по умолчанию 10m, как у go test)
     vars:
+      TEST_INTEGRATION_TIMEOUT: '{{default "10m" .TEST_INTEGRATION_TIMEOUT}}'
       HAS:
         sh: >-
           find . \( -name .go -o -name .git -o -name vendor -o -name node_modules \) -prune -o -type f
@@ -243,7 +246,7 @@ tasks:
       - task: ci-install
         if: '[ -n {{shellQuote .HAS}} ]'
       - defer: '{{if and .HAS .EXIT_CODE}}{{.REPORT}} --exit-code {{.EXIT_CODE}}{{end}}'
-      - cmd: .bin/platform-ci tool run gotestsum -- --format pkgname --junitfile .ci-out/junit-integration.xml -- -race -count=1 -tags integration ./...
+      - cmd: .bin/platform-ci tool run gotestsum -- --format pkgname --junitfile .ci-out/junit-integration.xml -- -race -count=1 -timeout {{shellQuote .TEST_INTEGRATION_TIMEOUT}} -tags integration ./...
         if: '[ -n {{shellQuote .HAS}} ]'
       - cmd: '{{.REPORT}} --exit-code 0'
         if: '[ -n {{shellQuote .HAS}} ]'
@@ -265,7 +268,8 @@ tasks:
           root=$PWD
           dir=${PLATFORM_CI_TOOLS_DIR:-.bin/tools}
           case $dir in /*) ;; *) dir=$root/$dir ;; esac
-          cd tools && "$root/.bin/platform-ci" tool run --overlay "$root/.platform-tools.yaml" --dir "$dir" govulncheck -- ./...
+          cd tools && "$root/.bin/platform-ci" tool run --platform-overlay "$root/.platform-tools.platform.yaml" --overlay "$root/.platform-tools.yaml" \
+            --dir "$dir" govulncheck -- ./...
         fi
 
   tidy:
@@ -293,15 +297,22 @@ tasks:
           fi
         done
 
-  generate-check:
+  generate:
     desc: >-
-      go generate не меняет отслеживаемые файлы и не создаёт новых. Инструменты манифеста platform-ci
-      (buf, ko, …) доступны командам go:generate по имени: обёртки tool shims стоят первыми в PATH,
-      версия — закреплённая в манифесте и .platform-tools.yaml, скачивание — при первом вызове
+      go generate ./... с инструментами манифеста platform-ci (buf, ko, …) по имени: обёртки tool shims
+      стоят первыми в PATH, версия — закреплённая в манифесте и дополнениях, скачивание — при первом вызове.
+      Своя задача generate в Taskfile.yml с этим include — ошибка Task «Found multiple tasks»: удалите её
+      или исключите общую (excludes: [generate]), тогда generate-check вызовет вашу
     deps: [ci-install]
     cmds:
       - .bin/platform-ci tool shims --out .bin/tool-shims >/dev/null
       - PATH="$PWD/.bin/tool-shims:$PATH" go generate ./...
+
+  generate-check:
+    desc: >-
+      Задача generate не меняет отслеживаемые файлы и не создаёт новых (та же команда, что task generate)
+    cmds:
+      - task: generate
       - git diff --exit-code
       # .go/ в корне репозитория — кеш модулей и сборки компонентов GitLab, .bin/ модуля — platform-ci,
       # инструменты и обёртки: не результат go generate, даже если их нет в .gitignore.

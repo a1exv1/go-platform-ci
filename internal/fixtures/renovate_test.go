@@ -316,8 +316,10 @@ func TestRenovatePresets(t *testing.T) {
 	checks = append(checks, struct {
 		name string
 		ok   bool
-	}{"пакеты a1exv1/go-platform-* (теги, Go-модули, компоненты GitLab) — без minimumReleaseAge, остальное — 3 дня",
-		noDelay == 1 && strings.Contains(readFile(t, filepath.Join(root, "renovate", "default.json")), `"minimumReleaseAge": "3 days"`)})
+	}{
+		"пакеты a1exv1/go-platform-* (теги, Go-модули, компоненты GitLab) — без minimumReleaseAge, остальное — 3 дня",
+		noDelay == 1 && strings.Contains(readFile(t, filepath.Join(root, "renovate", "default.json")), `"minimumReleaseAge": "3 days"`),
+	})
 	svc := load("service.json")
 	checks = append(checks,
 		struct {
@@ -895,31 +897,37 @@ func TestRenovateToolsetExtract(t *testing.T) {
 	})
 }
 
-// Дополнение потребителя: одна запись из tests/go-service/.platform-tools.yaml извлекается как пара с digest.
-// В прогоне файл лежит вне tests/: config:recommended исключает каталоги tests из обхода Renovate.
+// Дополнения потребителя: запись из tests/go-service/.platform-tools.yaml извлекается как пара с digest
+// и из файла автора, и из файла платформы (.platform-tools.platform.yaml) — по одной на файл.
+// В прогоне файлы лежат вне tests/: config:recommended исключает каталоги tests из обхода Renovate.
 func TestRenovateOverlayExtract(t *testing.T) {
 	root := repoRoot(t)
 	repo := filepath.Join(t.TempDir(), "repo")
 	src := filepath.Join(root, "tests", "go-service", ".platform-tools.yaml")
 	text := readFile(t, src)
-	writeFile(t, filepath.Join(repo, "services/api/.platform-tools.yaml"), text)
+	files := []string{"services/api/.platform-tools.yaml", "services/api/.platform-tools.platform.yaml"}
+	for _, f := range files {
+		writeFile(t, filepath.Join(repo, f), text)
+	}
 	flat := extractDeps(t, repo)
 	version := regexp.MustCompile(`version: (\S+) # renovate-pair`).FindStringSubmatch(text)
 	sum := regexp.MustCompile(`checksums_sha256: ([0-9a-f]{64})`).FindStringSubmatch(text)
 	if version == nil || sum == nil {
 		t.Fatal("в дополнении нет пары version + checksums_sha256")
 	}
-	n := 0
-	for _, e := range flat {
-		if e.manager == "regex" && e.file == "services/api/.platform-tools.yaml" {
-			n++
-			if e.CurrentValue != version[1] || e.CurrentDigest != sum[1] || e.Datasource != "github-release-attachments" {
-				t.Errorf("значение=%s digest=%s datasource=%s", e.CurrentValue, e.CurrentDigest, e.Datasource)
+	for _, f := range files {
+		n := 0
+		for _, e := range flat {
+			if e.manager == "regex" && e.file == f {
+				n++
+				if e.CurrentValue != version[1] || e.CurrentDigest != sum[1] || e.Datasource != "github-release-attachments" {
+					t.Errorf("%s: значение=%s digest=%s datasource=%s", f, e.CurrentValue, e.CurrentDigest, e.Datasource)
+				}
 			}
 		}
-	}
-	if n != 1 {
-		t.Errorf("извлечено %d зависимостей, ожидалась одна", n)
+		if n != 1 {
+			t.Errorf("%s: извлечено %d зависимостей, ожидалась одна", f, n)
+		}
 	}
 }
 

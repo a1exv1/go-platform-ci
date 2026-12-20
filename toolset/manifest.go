@@ -99,39 +99,42 @@ type file struct {
 	Tools []Tool `yaml:"tools"`
 }
 
-// Load читает встроенный манифест и накладывает дополнение. Запись дополнения
-// с существующим именем заменяет встроенную целиком, новое имя добавляется.
-// Если файла дополнения нет (или путь пуст), возвращается встроенный манифест.
-func Load(overlayPath string) ([]Tool, error) {
+// Load читает встроенный манифест и по порядку накладывает дополнения (у потребителя — файл
+// платформы .platform-tools.platform.yaml, затем файл автора .platform-tools.yaml). Запись
+// дополнения с существующим именем заменяет прежнюю целиком, новое имя добавляется; повтор имени
+// внутри одного файла — ошибка. Пустой путь и отсутствующий файл пропускаются.
+func Load(overlays ...string) ([]Tool, error) {
 	tools, err := parse(manifestYAML, SourceEmbedded, "встроенный манифест")
 	if err != nil {
 		return nil, err
 	}
-	if overlayPath == "" {
-		return tools, nil
-	}
-	data, err := os.ReadFile(overlayPath) //nolint:gosec // путь дополнения задаёт вызывающий
-	if errors.Is(err, fs.ErrNotExist) {
-		return tools, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", overlayPath, err)
-	}
-	extra, err := parse(data, overlayPath, overlayPath)
-	if err != nil {
-		return nil, err
-	}
-	for _, t := range extra {
-		replaced := false
-		for i := range tools {
-			if tools[i].Name == t.Name {
-				tools[i] = t
-				replaced = true
-				break
-			}
+	for _, overlayPath := range overlays {
+		if overlayPath == "" {
+			continue
 		}
-		if !replaced {
-			tools = append(tools, t)
+		data, err := os.ReadFile(overlayPath) //nolint:gosec // путь дополнения задаёт вызывающий
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", overlayPath, err)
+		}
+		extra, err := parse(data, overlayPath, overlayPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range extra {
+			replaced := false
+			for i := range tools {
+				if tools[i].Name == t.Name {
+					tools[i] = t
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				tools = append(tools, t)
+			}
 		}
 	}
 	return tools, nil

@@ -74,3 +74,28 @@ func TestLintConfigErrors(t *testing.T) {
 		})
 	}
 }
+
+// Файл платформы между эталоном и файлом автора; конфликт имён правил — код 2 и оба файла в сообщении.
+func TestLintConfigPlatform(t *testing.T) {
+	d := t.TempDir()
+	write(t, d, "go.mod", "module example.com/svc\n")
+	write(t, d, ".golangci.platform.yml", "linters:\n  settings:\n    depguard:\n      rules:\n        platform-p:\n          deny:\n            - pkg: example.com/p\n")
+	write(t, d, ".golangci.local.yml", "linters:\n  settings:\n    depguard:\n      rules:\n        local-l:\n          deny:\n            - pkg: example.com/l\n")
+	out := filepath.Join(d, ".golangci.yml")
+	args := []string{
+		"lint-config", "--go-mod", filepath.Join(d, "go.mod"), "--platform", filepath.Join(d, ".golangci.platform.yml"),
+		"--local", filepath.Join(d, ".golangci.local.yml"), "--out", out,
+	}
+	if code, _, stderr := run(t, nil, args...); code != 0 {
+		t.Fatalf("код %d, stderr %q", code, stderr)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || !strings.Contains(string(b), "platform-p:") || !strings.Contains(string(b), "local-l:") {
+		t.Fatalf("результат: %v\n%s", err, b)
+	}
+	write(t, d, ".golangci.local.yml", "linters:\n  settings:\n    depguard:\n      rules:\n        platform-p:\n          deny:\n            - pkg: example.com/l\n")
+	code, _, stderr := run(t, nil, args...)
+	if code != 2 || !strings.Contains(stderr, "platform-p") || !strings.Contains(stderr, ".golangci.platform.yml") || !strings.Contains(stderr, ".golangci.local.yml") {
+		t.Fatalf("код %d, stderr %q", code, stderr)
+	}
+}

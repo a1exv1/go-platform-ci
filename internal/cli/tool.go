@@ -18,9 +18,11 @@ import (
 
 // Значения по умолчанию общих флагов tool.
 const (
-	defaultOverlay  = ".platform-tools.yaml"
-	defaultToolsDir = ".bin/tools"
-	toolsDirEnv     = "PLATFORM_CI_TOOLS_DIR"
+	defaultOverlay = ".platform-tools.yaml"
+	// defaultPlatformOverlay — дополнение платформы (пишет генератор шаблона), читается перед defaultOverlay.
+	defaultPlatformOverlay = ".platform-tools.platform.yaml"
+	defaultToolsDir        = ".bin/tools"
+	toolsDirEnv            = "PLATFORM_CI_TOOLS_DIR"
 )
 
 // execTool заменяет процесс platform-ci инструментом (все платформы — Unix).
@@ -48,16 +50,18 @@ func toolExitCode(err error) int {
 	return 1
 }
 
-// toolSet — манифест с дополнением и установщик в каталоге инструментов.
+// toolSet — манифест с дополнениями и установщик в каталоге инструментов.
 type toolSet struct {
-	tools []toolset.Tool
-	in    *toolset.Installer
+	tools    []toolset.Tool
+	in       *toolset.Installer
+	platform string // путь дополнения платформы (для колонки ИСТОЧНИК tool list)
 }
 
-// loadToolSet читает манифест и дополнение overlay; dir пуст — $PLATFORM_CI_TOOLS_DIR
-// или .bin/tools. Каталог становится абсолютным: путь бинарника годится из любого каталога.
-func loadToolSet(env Env, overlay, dir string) (*toolSet, error) {
-	tools, err := toolset.Load(overlay)
+// loadToolSet читает манифест и дополнения: сначала platformOverlay, затем overlay (запись с тем же
+// именем перекрывает). dir пуст — $PLATFORM_CI_TOOLS_DIR или .bin/tools. Каталог становится
+// абсолютным: путь бинарника годится из любого каталога.
+func loadToolSet(env Env, platformOverlay, overlay, dir string) (*toolSet, error) {
+	tools, err := toolset.Load(platformOverlay, overlay)
 	if err != nil {
 		return nil, configError{err}
 	}
@@ -71,7 +75,7 @@ func loadToolSet(env Env, overlay, dir string) (*toolSet, error) {
 	if err != nil {
 		return nil, configError{fmt.Errorf("каталог инструментов %s: %w", dir, err)}
 	}
-	return &toolSet{tools: tools, in: &toolset.Installer{
+	return &toolSet{tools: tools, platform: platformOverlay, in: &toolset.Installer{
 		Dir: abs, BaseURL: toolBaseURL, GOOS: toolGOOS, GOARCH: toolGOARCH, Log: env.Stderr,
 	}}, nil
 }
@@ -110,10 +114,10 @@ func toolNames(fs *flag.FlagSet, args []string, env Env) ([]string, bool) {
 
 // toolCommand — команда запуска инструмента name для подкоманд platform-ci:
 // []string{путь} или []string{"go", "run", "pkg@версия"}. Манифест — встроенный
-// с дополнением .platform-tools.yaml, каталог — $PLATFORM_CI_TOOLS_DIR или .bin/tools.
+// с дополнениями .platform-tools.platform.yaml и .platform-tools.yaml, каталог — $PLATFORM_CI_TOOLS_DIR или .bin/tools.
 // Код выхода для ошибки — toolExitCode.
 func toolCommand(ctx context.Context, env Env, name string) ([]string, error) {
-	s, err := loadToolSet(env, defaultOverlay, "")
+	s, err := loadToolSet(env, defaultPlatformOverlay, defaultOverlay, "")
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +149,7 @@ func toolActions() []toolAction {
 
 func toolUsage(env Env) {
 	var b strings.Builder
-	b.WriteString("использование: platform-ci tool <действие> [--overlay файл] [--dir каталог] …\n\nдействия:\n")
+	b.WriteString("использование: platform-ci tool <действие> [--platform-overlay файл] [--overlay файл] [--dir каталог] …\n\nдействия:\n")
 	for _, a := range toolActions() {
 		fmt.Fprintf(&b, "  %-8s %-38s %s\n", a.name, a.args, a.summary)
 	}
@@ -153,7 +157,7 @@ func toolUsage(env Env) {
 }
 
 // runToolCmd выбирает действие tool. Действие получает набор флагов с общими
-// флагами --overlay и --dir и load, который читает манифест после разбора флагов.
+// флагами --platform-overlay, --overlay и --dir и load, который читает манифест после разбора флагов.
 func runToolCmd(ctx context.Context, args []string, env Env) int {
 	if len(args) == 0 {
 		toolUsage(env)
@@ -164,9 +168,10 @@ func runToolCmd(ctx context.Context, args []string, env Env) int {
 			continue
 		}
 		fs := newFlags("tool "+a.name, env.Stderr)
-		overlay := fs.String("overlay", defaultOverlay, "дополнение манифеста")
+		platformOverlay := fs.String("platform-overlay", defaultPlatformOverlay, "дополнение платформы, читается перед --overlay; файла может не быть")
+		overlay := fs.String("overlay", defaultOverlay, "дополнение автора, перекрывает записи с тем же именем; файла может не быть")
 		dir := fs.String("dir", "", "каталог инструментов; пусто — $"+toolsDirEnv+" или "+defaultToolsDir)
-		load := func() (*toolSet, error) { return loadToolSet(env, *overlay, *dir) }
+		load := func() (*toolSet, error) { return loadToolSet(env, *platformOverlay, *overlay, *dir) }
 		return a.run(ctx, fs, args[1:], load, env)
 	}
 	fmt.Fprintf(env.Stderr, "tool: неизвестное действие %q\n", args[0])
@@ -326,8 +331,11 @@ func runToolList(_ context.Context, fs *flag.FlagSet, args []string, load func()
 	fmt.Fprintln(w, "ИМЯ\tВЕРСИЯ\tИСТОЧНИК\tСПОСОБ\tУСТАНОВЛЕН")
 	for _, t := range s.tools {
 		source := "дополнение"
-		if t.Source == toolset.SourceEmbedded {
+		switch t.Source {
+		case toolset.SourceEmbedded:
 			source = "встроенный"
+		case s.platform:
+			source = "платформа"
 		}
 		method := "binary"
 		if r, err := t.Resolve(toolGOOS, toolGOARCH); err != nil || r.FromSource {
@@ -373,7 +381,8 @@ func runToolShims(_ context.Context, fs *flag.FlagSet, args []string, load func(
 		return toolFail(env, fmt.Errorf("путь platform-ci: %w", err))
 	}
 	overlay := fs.Lookup("overlay").Value.String()
-	paths := map[string]*string{"platform-ci": &self, "дополнения": &overlay, "обёрток": out}
+	platformOverlay := fs.Lookup("platform-overlay").Value.String()
+	paths := map[string]*string{"platform-ci": &self, "дополнения": &overlay, "дополнения платформы": &platformOverlay, "обёрток": out}
 	for what, p := range paths {
 		abs, err := filepath.Abs(*p)
 		if err != nil {
@@ -382,7 +391,7 @@ func runToolShims(_ context.Context, fs *flag.FlagSet, args []string, load func(
 		*p = abs
 	}
 	dir := s.in.Dir
-	for _, p := range []string{self, overlay, dir, *out} {
+	for _, p := range []string{self, platformOverlay, overlay, dir, *out} {
 		if strings.ContainsRune(p, '\'') {
 			return toolFail(env, configError{fmt.Errorf("путь с апострофом (') не поддерживается в обёртке sh: %s", p)})
 		}
@@ -394,7 +403,7 @@ func runToolShims(_ context.Context, fs *flag.FlagSet, args []string, load func(
 	for _, t := range s.tools {
 		want[t.Name] = true
 		body := "#!/bin/sh\n" + shimMarker + "\n" +
-			"exec '" + self + "' tool run --overlay '" + overlay + "' --dir '" + dir + "' '" + t.Name + "' -- \"$@\"\n"
+			"exec '" + self + "' tool run --platform-overlay '" + platformOverlay + "' --overlay '" + overlay + "' --dir '" + dir + "' '" + t.Name + "' -- \"$@\"\n"
 		p := filepath.Join(*out, t.Name)
 		if err := os.WriteFile(p, []byte(body), 0o755); err != nil { //nolint:gosec // обёртка должна быть исполняемой
 			return toolFail(env, fmt.Errorf("обёртка %s: %w", t.Name, err))

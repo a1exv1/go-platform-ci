@@ -4,6 +4,42 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+Сервис без proto проходит общий CI. Задача `generate` стала общей. У `lint-config`, `tool` и go-arch-lint два источника настроек: файл платформы (его пишет генератор шаблона) и файл автора сервиса поверх него. Решения — в ADR 0008.
+
+### Добавлено
+
+- Подкоманда `platform-ci proto-lint`: `buf lint`. Нет ни одного `.proto` (отслеживаемого или нового неигнорируемого) и нет `buf.yaml` — пропуск со строкой `proto-lint: нет .proto и buf.yaml — сервис без proto, проверка пропущена` (на GitHub ещё `::notice`). `buf.yaml` без `.proto` — ошибка конфигурации с подсказкой.
+- Задача `generate` в `go.yml`: обёртки `tool shims` первыми в `PATH` и `go generate ./...`. `generate-check` вызывает её.
+- `lint-config`: необязательный файл платформы `.golangci.platform.yml` (флаг `-platform`) между эталоном и `.golangci.local.yml`. Правила depguard в нём — только `platform-*`, правила эталона он только отключает через `null`. У автора префикс `platform-` занят. Одно имя правила в двух файлах — ошибка с обоими файлами.
+- `tool`: необязательный файл платформы `.platform-tools.platform.yaml` (флаг `--platform-overlay`), читается перед `.platform-tools.yaml`. Запись автора с тем же `name` перекрывает запись платформы. `tool list` показывает источник `платформа`. Обёртки `tool shims` и `vuln` для `tools/` передают оба файла.
+- Подкоманда `platform-ci arch-config`: собирает `.go-arch-lint.yml` из `.go-arch-lint.platform.yml` и необязательного `.go-arch-lint.local.yml`. Словари сливаются вглубь, списки дописываются. Имена в `components` и `vendors` автора не совпадают с именами платформы, `version` задаёт только платформа. `null` и пустые значения в обоих файлах — ошибка. Без файла платформы подкоманда ничего не делает, но собранный ею `.go-arch-lint.yml` без файла платформы — ошибка (устаревшие правила). Свой `.go-arch-lint.yml` без заголовка `arch-config` не перезаписывается.
+- Фикстура `tests/go-service-noproto` (без proto, с файлами платформы и автора) и задача `fixture-service-noproto` в `ci.yml`: весь `go-service.yml`.
+- Срок интеграционных тестов: переменная Taskfile `TEST_INTEGRATION_TIMEOUT` (`go test -timeout`, по умолчанию `10m`) и вход `integration-timeout-minutes` (по умолчанию 10) в `go-library.yml`, `go-service.yml` и компонентах GitLab. На GitLab срок задачи `integration` — вход плюс 15 минут.
+- ADR 0008. README: раздел «Два источника настроек: платформа и автор», обязательные файлы сервиса, ограничение Task 3.55 для параллельных `task` с git-include (go-task/task#3011).
+
+### Изменено
+
+- `arch-lint` сначала вызывает `platform-ci arch-config`. Сервису без `.go-arch-lint.platform.yml` это ничего не меняет.
+- `proto-lint` вызывает `platform-ci proto-lint` вместо `tool run buf -- lint`. Для сервиса с `.proto` поведение прежнее.
+- Пресет `default`: пары версия + сумма читаются и из `.platform-tools.platform.yaml`.
+- Эталон `.gitignore`: строка `.go-arch-lint.yml` (результат `arch-config`). Отслеживаемый `.go-arch-lint.yml` сервиса без генератора она не скрывает.
+- Слияние YAML `lint-config` вынесено в общий пакет `internal/yamlmerge` (его использует и `arch-config`). Поведение прежнее.
+- Заголовок `.golangci.yml` называет только прочитанные файлы слоёв.
+- README: `buf.yaml` — файл сервиса с proto, а не обязательный; примеры закреплены на v0.7.0.
+
+### Изменено (ломающее)
+
+- Задача `generate` в `go.yml`. Своя задача `generate` в `Taskfile.yml` рядом с include `flatten: true` теперь даёт ошибку Task `Found multiple tasks (generate) included by "go"` на любой задаче.
+
+### Что сделать руками
+
+- `httpserver/examples`, `connect/examples` и другие модули со своей задачей `generate` в `Taskfile.yml`: в том же PR, где `?ref=` поднимается до v0.7.0, удалить свою задачу `generate` — общая делает то же (`tool shims` и `go generate ./...`). Если своя задача делает больше, оставить её и добавить в include `go` строку `excludes: [generate]`: тогда `generate-check` вызовет её. Без одного из двух шагов Task падает на любой задаче.
+- `.gitignore` всех репозиториев платформы и проектов на ней: добавить `.go-arch-lint.yml` после `.golangci.yml` (эталон — README, раздел «`.gitignore`»). Сервису без генератора с отслеживаемым `.go-arch-lint.yml` строка не мешает.
+- Сервис без proto: удалить `buf.yaml`, если `.proto` нет, иначе `proto-lint` упадёт с ошибкой конфигурации.
+- Шаблон (генератор): писать файлы платформы `.golangci.platform.yml` (правила `platform-*`), `.platform-tools.platform.yaml` и `.go-arch-lint.platform.yml` вместо общих файлов, а `.go-arch-lint.yml` не коммитить. Файлы автора `.golangci.local.yml`, `.platform-tools.yaml` и `.go-arch-lint.local.yml` генератор не перезаписывает.
+
 ## [0.6.0] - 2026-12-20
 
 Находки потребителей v0.5.0. Renovate читает модули `examples/` и больше не выдаёт ошибок в панели. Линтер проверяет интеграционные тесты и запрещает `DefaultServeMux`. `generate-check` видит инструменты манифеста. `release-check` ждёт CI на коммите. Решения — в ADR 0007.
@@ -257,7 +293,8 @@
 - Задача `tools-update`.
 - Группировка PR Renovate и PR об уязвимостях в пресете `library` проверены только статически, до установки приложения Mend Renovate.
 
-[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/a1exv1/go-platform-ci/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/a1exv1/go-platform-ci/compare/v0.4.1...v0.4.2

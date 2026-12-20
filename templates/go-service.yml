@@ -49,6 +49,12 @@ spec:
       description: Служебный вход для проверок ci — вести себя как запуск по расписанию (только vuln)
       type: boolean
       default: false
+    integration-timeout-minutes:
+      description: >-
+        Срок go test в задаче integration, минуты (TEST_INTEGRATION_TIMEOUT); срок задачи GitLab —
+        на 15 минут больше (может быть выше срока проекта, но не выше срока раннера)
+      type: number
+      default: 10
     artifact-prefix:
       description: >-
         Служебный вход — префикс имён задач и артефактов (несколько подключений в одном пайплайне
@@ -71,6 +77,7 @@ include:
       working-directory: $[[ inputs.working-directory ]]
       trusted-hosts: $[[ inputs.trusted-hosts ]]
       schedule-only: $[[ inputs.schedule-only ]]
+      integration-timeout-minutes: $[[ inputs.integration-timeout-minutes ]]
       artifact-prefix: $[[ inputs.artifact-prefix ]]
       stage: $[[ inputs.stage ]]
 

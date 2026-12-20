@@ -1,0 +1,12 @@
+# Файл автора сервиса для golangci-lint: последний слой. Имена правил depguard — с префиксом local-.
+linters:
+  settings:
+    depguard:
+      rules:
+        local-report-no-sql:
+          files:
+            - "**/internal/report/*.go"
+            - "!$test"
+          deny:
+            - pkg: database/sql
+              desc: отчёт не ходит в базу
