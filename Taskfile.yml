@@ -14,7 +14,7 @@ includes:
 
 vars:
   ZIZMOR_VERSION: "1.33.1" # renovate: datasource=pypi depName=zizmor
-  RENOVATE_VERSION: "45.41.4" # renovate: datasource=npm depName=renovate
+  RENOVATE_VERSION: "45.49.8" # renovate: datasource=npm depName=renovate
   # Go для бинарников выпуска platform-ci: тот же литерал, что go-version в release-ci.yml.
   DIST_GO_VERSION: "1.27.5" # renovate: datasource=golang-version depName=golang
   # Зеркало ci на gitlab.com: отправка — по ssh (ключ в секрете GITLAB_MIRROR_SSH_KEY), сверка — по https.
