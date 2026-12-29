@@ -136,7 +136,7 @@ release-notes:
     paths: [release-notes.md]
 
 catalog-release:
-  image: registry.gitlab.com/gitlab-org/cli:v1.140.0
+  image: registry.gitlab.com/gitlab-org/cli:v1.141.0
   stage: deploy
   needs: [release-notes]
   rules:
