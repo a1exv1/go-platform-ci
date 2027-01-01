@@ -13,7 +13,7 @@ includes:
     flatten: true
 
 vars:
-  ZIZMOR_VERSION: "1.33.1" # renovate: datasource=pypi depName=zizmor
+  ZIZMOR_VERSION: "1.34.0" # renovate: datasource=pypi depName=zizmor
   RENOVATE_VERSION: "45.54.3" # renovate: datasource=npm depName=renovate
   # Go для бинарников выпуска platform-ci: тот же литерал, что go-version в release-ci.yml.
   DIST_GO_VERSION: "1.27.5" # renovate: datasource=golang-version depName=golang
